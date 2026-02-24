@@ -60,6 +60,7 @@ const COLORS = {
     mazeStart: '#2a9d8f',
     mazeEnd: '#e9c46a',
     mazeEnemy: '#e76f51',
+    mazeSafe: '#7209b7',
 };
 
 // ============ GAME STATE ============
@@ -105,6 +106,7 @@ let mazeEnemyMoveInterval = 20; // frames between enemy moves
 let mazePlayerMoveTimer = 0;
 let mazeLevelTime = 0;
 let mazeTotalTime = 0;
+let mazeSafeSpots = []; // dead-end hideouts where enemy can't go
 
 // Directions
 const DIRS = {
@@ -294,6 +296,38 @@ function generateMaze(rows, cols) {
     return grid;
 }
 
+// Find dead-end cells (cells with only 1 opening) and pick some as safe spots
+function findSafeSpots(grid, rows, cols, count) {
+    let deadEnds = [];
+    for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+            // Skip start and end cells
+            if (r === 0 && c === 0) continue;
+            if (r === rows - 1 && c === cols - 1) continue;
+
+            // Count how many walls are open (no wall = an opening)
+            let openings = 0;
+            if (!grid[r][c].top) openings++;
+            if (!grid[r][c].bottom) openings++;
+            if (!grid[r][c].left) openings++;
+            if (!grid[r][c].right) openings++;
+
+            // A dead-end has exactly 1 opening (only one way in/out)
+            if (openings === 1) {
+                deadEnds.push({ row: r, col: c });
+            }
+        }
+    }
+
+    // Shuffle and pick the requested number
+    for (let i = deadEnds.length - 1; i > 0; i--) {
+        let j = Math.floor(Math.random() * (i + 1));
+        [deadEnds[i], deadEnds[j]] = [deadEnds[j], deadEnds[i]];
+    }
+
+    return deadEnds.slice(0, Math.min(count, deadEnds.length));
+}
+
 // BFS pathfinding — enemy uses this to find the shortest path to the player
 function bfsPath(grid, startR, startC, endR, endC, rows, cols) {
     let visited = [];
@@ -323,9 +357,10 @@ function bfsPath(grid, startR, startC, endR, endC, rows, cols) {
             if (visited[nr][nc]) continue;
             if (cell[m.wall]) continue; // wall blocks movement
 
-            // Enemy can't enter start or end zones
+            // Enemy can't enter start, end, or safe spots
             if ((nr === mazeStart.row && nc === mazeStart.col) ||
                 (nr === mazeEnd.row && nc === mazeEnd.col)) continue;
+            if (mazeSafeSpots.some(s => s.row === nr && s.col === nc)) continue;
 
             visited[nr][nc] = true;
             queue.push({ r: nr, c: nc, path: [...cur.path, { r: nr, c: nc }] });
@@ -375,6 +410,10 @@ function setupMazeLevel(level) {
     // Start = top-left, End = bottom-right
     mazeStart = { row: 0, col: 0 };
     mazeEnd = { row: mazeRows - 1, col: mazeCols - 1 };
+
+    // Find dead-end hideouts as safe spots — more in harder levels
+    let safeCount = [1, 2, 3, 4, 5]; // level 1 gets 1, level 5 gets 5
+    mazeSafeSpots = findSafeSpots(mazeGrid, mazeRows, mazeCols, safeCount[idx]);
 
     // Place player at start
     mazePlayer = { row: 0, col: 0 };
@@ -521,6 +560,23 @@ function updateMaze() {
 
     if (moved) mazePlayerMoveTimer = 8; // small delay so you don't zoom through
 
+    // If player enters a safe spot, teleport enemy back to its spawn!
+    if (moved && mazeSafeSpots.some(s => s.row === mazePlayer.row && s.col === mazePlayer.col)) {
+        // Particles where enemy was (poof!)
+        let oldEX = mazeOffsetX + mazeEnemy.col * mazeCellSize + mazeCellSize / 2;
+        let oldEY = mazeOffsetY + mazeEnemy.row * mazeCellSize + mazeCellSize / 2;
+        spawnParticles(oldEX, oldEY, COLORS.mazeEnemy, 10);
+
+        // Send enemy back to bottom-left corner
+        mazeEnemy.row = mazeRows - 1;
+        mazeEnemy.col = 0;
+
+        // Particles where enemy reappears
+        let newEX = mazeOffsetX + mazeEnemy.col * mazeCellSize + mazeCellSize / 2;
+        let newEY = mazeOffsetY + mazeEnemy.row * mazeCellSize + mazeCellSize / 2;
+        spawnParticles(newEX, newEY, COLORS.mazeEnemy, 10);
+    }
+
     // Check if player reached the end!
     if (mazePlayer.row === mazeEnd.row && mazePlayer.col === mazeEnd.col) {
         mazeTotalTime += mazeLevelTime;
@@ -550,9 +606,10 @@ function updateMaze() {
 
     // Check if enemy caught the player!
     if (mazeEnemy.row === mazePlayer.row && mazeEnemy.col === mazePlayer.col) {
-        // Not in safe zones (start or end)
+        // Not in safe zones (start, end, or purple hideouts)
         let inSafe = (mazePlayer.row === mazeStart.row && mazePlayer.col === mazeStart.col) ||
-                     (mazePlayer.row === mazeEnd.row && mazePlayer.col === mazeEnd.col);
+                     (mazePlayer.row === mazeEnd.row && mazePlayer.col === mazeEnd.col) ||
+                     mazeSafeSpots.some(s => s.row === mazePlayer.row && s.col === mazePlayer.col);
         if (!inSafe) {
             state = 'maze_gameover';
             shakeTimer = 20;
@@ -804,12 +861,16 @@ function drawMazeGame() {
             // Cell floor
             let isStart = (r === mazeStart.row && c === mazeStart.col);
             let isEnd = (r === mazeEnd.row && c === mazeEnd.col);
+            let isSafe = mazeSafeSpots.some(s => s.row === r && s.col === c);
 
             if (isStart) {
                 ctx.fillStyle = COLORS.mazeStart;
             } else if (isEnd) {
                 // Blink the end goal
                 ctx.fillStyle = frameCount % 40 < 30 ? COLORS.mazeEnd : '#c9a227';
+            } else if (isSafe) {
+                // Safe spot — gently pulses purple
+                ctx.fillStyle = frameCount % 50 < 35 ? COLORS.mazeSafe : '#5a0891';
             } else {
                 ctx.fillStyle = COLORS.mazePath;
             }
@@ -863,7 +924,7 @@ function drawMazeGame() {
     ctx.fillStyle = COLORS.mazeStart;
     ctx.font = '6px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('S=SAFE  E=EXIT (enemy can\'t enter)', CENTER_X, GAME_H - 4);
+    ctx.fillText('GREEN/PURPLE/YELLOW = SAFE FROM ENEMY', CENTER_X, GAME_H - 4);
 }
 
 function drawMazeLevelComplete() {
@@ -1001,7 +1062,7 @@ function drawMenu() {
         ctx.fillText('ESCAPE THROUGH 5 MAZES!', CENTER_X, 148);
         ctx.fillStyle = COLORS.text;
         ctx.fillText('AN ENEMY CHASES YOU', CENTER_X, 162);
-        ctx.fillText('BUT CAN\'T ENTER START OR END', CENTER_X, 174);
+        ctx.fillText('HIDE IN SAFE SPOTS (PURPLE)', CENTER_X, 174);
         ctx.fillStyle = COLORS.mazeEnemy;
         ctx.fillText('EACH LEVEL: BIGGER + FASTER!', CENTER_X, 190);
 
