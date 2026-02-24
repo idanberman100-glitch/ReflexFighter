@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reflex Fighter</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #1a1a2e;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            font-family: monospace;
+            image-rendering: pixelated;
+        }
+        canvas {
+            border: 4px solid #e94560;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+    </style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+// ============ SETUP ============
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+// Game runs at a small pixel resolution, then we scale it up for the retro look
+const GAME_W = 256;
+const GAME_H = 256;
+const SCALE = 3;
+canvas.width = GAME_W;
+canvas.height = GAME_H;
+canvas.style.width = GAME_W * SCALE + 'px';
+canvas.style.height = GAME_H * SCALE + 'px';
+
+const CENTER_X = GAME_W / 2;
+const CENTER_Y = GAME_H / 2;
+
+// ============ COLORS (retro palette) ============
+const COLORS = {
+    bg: '#1a1a2e',
+    floor: '#16213e',
+    player: '#e94560',
+    playerOutline: '#b8001f',
+    enemyUp: '#53d8fb',
+    enemyDown: '#ff6b6b',
+    enemyLeft: '#ffe66d',
+    enemyRight: '#a8e6cf',
+    text: '#eee',
+    score: '#ffe66d',
+    danger: '#ff0000',
+    kick: '#ffffff',
+};
+
+// ============ GAME STATE ============
+let state = 'menu'; // menu, playing, gameover
+let score = 0;
+let highScore = parseInt(localStorage.getItem('reflexFighterHigh')) || 0;
+let lives = 3;
+let enemies = [];
+let particles = [];
+let kickEffect = null;
+let shakeTimer = 0;
+let spawnTimer = 0;
+let spawnInterval = 90; // frames between spawns (gets faster)
+let minSpawnInterval = 15;
+let enemySpeed = 0.5;
+let survivalTime = 0; // how many frames you've been alive
+let frameCount = 0;
+let comboCount = 0;
+let comboTimer = 0;
+let flashTimer = 0;
+
+// Player animation
+let playerAction = 'idle'; // idle, kick_up, kick_down, kick_left, kick_right
+let playerActionTimer = 0;
+
+// Directions
+const DIRS = {
+    up:    { x: 0,  y: -1, key: 'ArrowUp' },
+    down:  { x: 0,  y: 1,  key: 'ArrowDown' },
+    left:  { x: -1, y: 0,  key: 'ArrowLeft' },
+    right: { x: 1,  y: 0,  key: 'ArrowRight' },
+};
+
+// ============ INPUT ============
+const keys = {};
+const justPressed = {};
+
+document.addEventListener('keydown', (e) => {
+    if (!keys[e.code]) {
+        justPressed[e.code] = true;
+    }
+    keys[e.code] = true;
+    e.preventDefault();
+});
+document.addEventListener('keyup', (e) => {
+    keys[e.code] = false;
+});
+
+function consumeJustPressed(code) {
+    if (justPressed[code]) {
+        justPressed[code] = false;
+        return true;
+    }
+    return false;
+}
+
+// ============ PIXEL ART DRAWING HELPERS ============
+
+// Draw a small pixel-art person (the player)
+function drawPlayer(x, y, action) {
+    const c = COLORS.player;
+    const o = COLORS.playerOutline;
+
+    ctx.fillStyle = o;
+    // Head
+    ctx.fillRect(x - 4, y - 14, 8, 8);
+    ctx.fillStyle = c;
+    ctx.fillRect(x - 3, y - 13, 6, 6);
+
+    // Body
+    ctx.fillStyle = o;
+    ctx.fillRect(x - 3, y - 6, 6, 10);
+    ctx.fillStyle = c;
+    ctx.fillRect(x - 2, y - 5, 4, 8);
+
+    // Legs
+    ctx.fillStyle = o;
+    if (action === 'kick_down') {
+        ctx.fillRect(x - 3, y + 4, 3, 8);
+        ctx.fillRect(x, y + 4, 3, 4);
+        // Extended kick leg down
+        ctx.fillStyle = COLORS.kick;
+        ctx.fillRect(x - 1, y + 10, 4, 6);
+    } else if (action === 'kick_up') {
+        ctx.fillRect(x - 3, y + 4, 3, 6);
+        ctx.fillRect(x, y + 4, 3, 6);
+        // Extended kick leg up
+        ctx.fillStyle = COLORS.kick;
+        ctx.fillRect(x - 1, y - 20, 4, 6);
+    } else {
+        ctx.fillRect(x - 3, y + 4, 3, 6);
+        ctx.fillRect(x + 1, y + 4, 3, 6);
+    }
+
+    // Arms
+    ctx.fillStyle = o;
+    if (action === 'kick_left') {
+        ctx.fillRect(x + 3, y - 5, 4, 3);
+        // Extended punch left
+        ctx.fillStyle = COLORS.kick;
+        ctx.fillRect(x - 14, y - 5, 10, 3);
+    } else if (action === 'kick_right') {
+        ctx.fillRect(x - 6, y - 5, 4, 3);
+        // Extended punch right
+        ctx.fillStyle = COLORS.kick;
+        ctx.fillRect(x + 5, y - 5, 10, 3);
+    } else {
+        ctx.fillRect(x - 6, y - 5, 4, 3);
+        ctx.fillRect(x + 3, y - 5, 4, 3);
+    }
+}
+
+// Draw a pixel-art enemy
+function drawEnemy(x, y, color, dir) {
+    ctx.fillStyle = '#000';
+    // Shadow/outline
+    ctx.fillRect(x - 5, y - 10, 10, 18);
+    ctx.fillStyle = color;
+    // Body
+    ctx.fillRect(x - 4, y - 9, 8, 16);
+    // Eyes (angry!)
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(x - 3, y - 8, 2, 2);
+    ctx.fillRect(x + 1, y - 8, 2, 2);
+    ctx.fillStyle = '#000';
+    // Angry eyebrows
+    if (dir === 'left') {
+        ctx.fillRect(x - 3, y - 9, 3, 1);
+        ctx.fillRect(x + 1, y - 10, 3, 1);
+    } else if (dir === 'right') {
+        ctx.fillRect(x - 3, y - 10, 3, 1);
+        ctx.fillRect(x + 1, y - 9, 3, 1);
+    } else {
+        ctx.fillRect(x - 3, y - 10, 2, 1);
+        ctx.fillRect(x + 1, y - 10, 2, 1);
+    }
+}
+
+// Particle explosion
+function spawnParticles(x, y, color, count) {
+    for (let i = 0; i < count; i++) {
+        particles.push({
+            x, y,
+            vx: (Math.random() - 0.5) * 4,
+            vy: (Math.random() - 0.5) * 4,
+            life: 15 + Math.random() * 15,
+            color,
+            size: 1 + Math.floor(Math.random() * 3),
+        });
+    }
+}
+
+// ============ ENEMY SPAWNING ============
+function spawnEnemy() {
+    const dirNames = ['up', 'down', 'left', 'right'];
+    const dir = dirNames[Math.floor(Math.random() * 4)];
+    const colorMap = { up: COLORS.enemyUp, down: COLORS.enemyDown, left: COLORS.enemyLeft, right: COLORS.enemyRight };
+    let x, y;
+
+    const margin = 10;
+    switch (dir) {
+        case 'up':    x = CENTER_X + (Math.random() - 0.5) * 20; y = margin; break;
+        case 'down':  x = CENTER_X + (Math.random() - 0.5) * 20; y = GAME_H - margin; break;
+        case 'left':  x = margin; y = CENTER_Y + (Math.random() - 0.5) * 20; break;
+        case 'right': x = GAME_W - margin; y = CENTER_Y + (Math.random() - 0.5) * 20; break;
+    }
+
+    enemies.push({ x, y, dir, color: colorMap[dir], speed: enemySpeed });
+}
+
+// ============ GAME LOGIC ============
+function resetGame() {
+    score = 0;
+    lives = 3;
+    enemies = [];
+    particles = [];
+    kickEffect = null;
+    spawnTimer = 0;
+    spawnInterval = 90;
+    enemySpeed = 0.5;
+    survivalTime = 0;
+    frameCount = 0;
+    comboCount = 0;
+    comboTimer = 0;
+    playerAction = 'idle';
+    playerActionTimer = 0;
+    flashTimer = 0;
+}
+
+function update() {
+    frameCount++;
+
+    if (state === 'menu') {
+        if (consumeJustPressed('Space') || consumeJustPressed('Enter')) {
+            state = 'playing';
+            resetGame();
+        }
+        // Clear justPressed for arrows so they don't carry over
+        for (const d of Object.values(DIRS)) consumeJustPressed(d.key);
+        return;
+    }
+
+    if (state === 'gameover') {
+        if (consumeJustPressed('Space') || consumeJustPressed('Enter')) {
+            state = 'menu';
+        }
+        // Update particles still
+        updateParticles();
+        return;
+    }
+
+    // === PLAYING STATE ===
+
+    // Player action timer
+    if (playerActionTimer > 0) {
+        playerActionTimer--;
+        if (playerActionTimer <= 0) playerAction = 'idle';
+    }
+
+    // Shake timer
+    if (shakeTimer > 0) shakeTimer--;
+    if (flashTimer > 0) flashTimer--;
+
+    // Combo timer
+    if (comboTimer > 0) {
+        comboTimer--;
+        if (comboTimer <= 0) comboCount = 0;
+    }
+
+    // Check for kick input
+    for (const [dirName, dirData] of Object.entries(DIRS)) {
+        if (consumeJustPressed(dirData.key)) {
+            playerAction = 'kick_' + dirName;
+            playerActionTimer = 10;
+
+            // Check if any enemy is close enough in that direction
+            let hit = false;
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                const e = enemies[i];
+                if (e.dir !== dirName) continue;
+
+                // Check if enemy is within kick range
+                const dx = e.x - CENTER_X;
+                const dy = e.y - CENTER_Y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+
+                if (dist < 55) {
+                    // HIT!
+                    spawnParticles(e.x, e.y, e.color, 12);
+                    enemies.splice(i, 1);
+                    hit = true;
+                    comboCount++;
+                    comboTimer = 60;
+                    let points = 10 * comboCount;
+                    score += points;
+                    break;
+                }
+            }
+
+            if (!hit) {
+                // Missed! Small penalty — reset combo
+                comboCount = 0;
+            }
+        }
+    }
+
+    // Track how long the player has survived
+    survivalTime++;
+
+    // The longer you survive, the faster enemies spawn and the quicker they move!
+    // Every 60 frames = ~1 second. The formula makes it ramp up smoothly.
+    let secondsAlive = survivalTime / 60;
+    spawnInterval = Math.max(minSpawnInterval, 90 - secondsAlive * 3);
+    enemySpeed = Math.min(2, 0.5 + secondsAlive * 0.04);
+
+    // Spawn enemies
+    spawnTimer++;
+    if (spawnTimer >= spawnInterval) {
+        spawnTimer = 0;
+        spawnEnemy();
+        // After 20 seconds, sometimes spawn 2 enemies at once!
+        if (secondsAlive > 20 && Math.random() < 0.3) {
+            spawnEnemy();
+        }
+        // After 40 seconds, sometimes spawn 3!
+        if (secondsAlive > 40 && Math.random() < 0.2) {
+            spawnEnemy();
+        }
+    }
+
+    // Move enemies toward center
+    for (let i = enemies.length - 1; i >= 0; i--) {
+        const e = enemies[i];
+        const dx = CENTER_X - e.x;
+        const dy = CENTER_Y - e.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (dist < 10) {
+            // Enemy reached the player — OUCH!
+            enemies.splice(i, 1);
+            lives--;
+            shakeTimer = 15;
+            flashTimer = 10;
+            spawnParticles(CENTER_X, CENTER_Y, COLORS.danger, 8);
+
+            if (lives <= 0) {
+                state = 'gameover';
+                if (score > highScore) {
+                    highScore = score;
+                    localStorage.setItem('reflexFighterHigh', highScore);
+                }
+                spawnParticles(CENTER_X, CENTER_Y, COLORS.player, 20);
+            }
+            continue;
+        }
+
+        // Move toward center
+        e.x += (dx / dist) * e.speed;
+        e.y += (dy / dist) * e.speed;
+    }
+
+    // Update particles
+    updateParticles();
+}
+
+function updateParticles() {
+    for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life--;
+        if (p.life <= 0) particles.splice(i, 1);
+    }
+}
+
+// ============ DRAWING ============
+function draw() {
+    // Screen shake
+    let shakeX = 0, shakeY = 0;
+    if (shakeTimer > 0) {
+        shakeX = (Math.random() - 0.5) * 6;
+        shakeY = (Math.random() - 0.5) * 6;
+    }
+
+    ctx.save();
+    ctx.translate(shakeX, shakeY);
+
+    // Background
+    ctx.fillStyle = COLORS.bg;
+    ctx.fillRect(-10, -10, GAME_W + 20, GAME_H + 20);
+
+    // Flash on hit
+    if (flashTimer > 0) {
+        ctx.fillStyle = 'rgba(255, 0, 0, 0.15)';
+        ctx.fillRect(0, 0, GAME_W, GAME_H);
+    }
+
+    // Floor circle (arena)
+    ctx.fillStyle = COLORS.floor;
+    ctx.beginPath();
+    ctx.arc(CENTER_X, CENTER_Y, 80, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Direction indicators (subtle arrows on the floor)
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    // Up arrow
+    drawArrowIndicator(CENTER_X, CENTER_Y - 45, 'up');
+    drawArrowIndicator(CENTER_X, CENTER_Y + 45, 'down');
+    drawArrowIndicator(CENTER_X - 45, CENTER_Y, 'left');
+    drawArrowIndicator(CENTER_X + 45, CENTER_Y, 'right');
+
+    if (state === 'menu') {
+        drawMenu();
+        ctx.restore();
+        return;
+    }
+
+    if (state === 'gameover') {
+        drawGameOver();
+        drawParticles();
+        ctx.restore();
+        return;
+    }
+
+    // Draw enemies
+    for (const e of enemies) {
+        // Warning flash when close
+        const dx = e.x - CENTER_X;
+        const dy = e.y - CENTER_Y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist < 40 && frameCount % 6 < 3) {
+            ctx.fillStyle = 'rgba(255,0,0,0.3)';
+            ctx.fillRect(e.x - 6, e.y - 11, 12, 20);
+        }
+        drawEnemy(e.x, e.y, e.color, e.dir);
+    }
+
+    // Draw player
+    drawPlayer(CENTER_X, CENTER_Y, playerAction);
+
+    // Draw particles
+    drawParticles();
+
+    // HUD
+    drawHUD();
+
+    ctx.restore();
+}
+
+function drawArrowIndicator(x, y, dir) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    switch (dir) {
+        case 'up':
+            ctx.fillRect(x - 1, y - 4, 2, 8);
+            ctx.fillRect(x - 3, y - 2, 2, 2);
+            ctx.fillRect(x + 1, y - 2, 2, 2);
+            break;
+        case 'down':
+            ctx.fillRect(x - 1, y - 4, 2, 8);
+            ctx.fillRect(x - 3, y + 2, 2, 2);
+            ctx.fillRect(x + 1, y + 2, 2, 2);
+            break;
+        case 'left':
+            ctx.fillRect(x - 4, y - 1, 8, 2);
+            ctx.fillRect(x - 2, y - 3, 2, 2);
+            ctx.fillRect(x - 2, y + 1, 2, 2);
+            break;
+        case 'right':
+            ctx.fillRect(x - 4, y - 1, 8, 2);
+            ctx.fillRect(x + 2, y - 3, 2, 2);
+            ctx.fillRect(x + 2, y + 1, 2, 2);
+            break;
+    }
+    ctx.restore();
+}
+
+function drawParticles() {
+    for (const p of particles) {
+        ctx.globalAlpha = p.life / 30;
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x, p.y, p.size, p.size);
+    }
+    ctx.globalAlpha = 1;
+}
+
+function drawHUD() {
+    // Score
+    ctx.fillStyle = COLORS.score;
+    ctx.font = '8px monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('SCORE: ' + score, 5, 10);
+
+    // High score
+    ctx.fillStyle = COLORS.text;
+    ctx.textAlign = 'right';
+    ctx.fillText('BEST: ' + highScore, GAME_W - 5, 10);
+
+    // Lives (hearts)
+    ctx.fillStyle = COLORS.player;
+    for (let i = 0; i < lives; i++) {
+        ctx.fillRect(5 + i * 10, GAME_H - 12, 7, 7);
+        // Simple pixel heart shape
+        ctx.fillRect(4 + i * 10, GAME_H - 11, 1, 5);
+        ctx.fillRect(12 + i * 10, GAME_H - 11, 1, 5);
+        ctx.fillRect(5 + i * 10, GAME_H - 13, 2, 1);
+        ctx.fillRect(9 + i * 10, GAME_H - 13, 2, 1);
+    }
+
+    // Combo
+    if (comboCount > 1) {
+        ctx.fillStyle = COLORS.score;
+        ctx.textAlign = 'center';
+        ctx.font = '10px monospace';
+        ctx.fillText(comboCount + 'x COMBO!', CENTER_X, 25);
+    }
+}
+
+function drawMenu() {
+    // Title
+    ctx.fillStyle = COLORS.player;
+    ctx.font = 'bold 16px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('REFLEX', CENTER_X, 50);
+    ctx.fillText('FIGHTER', CENTER_X, 68);
+
+    // Player preview
+    drawPlayer(CENTER_X, CENTER_Y - 10, 'idle');
+
+    // Instructions
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '7px monospace';
+    ctx.fillText('ENEMIES ATTACK FROM 4 SIDES', CENTER_X, CENTER_Y + 30);
+    ctx.fillText('PRESS ARROW KEYS TO FIGHT!', CENTER_X, CENTER_Y + 42);
+
+    // Arrow key hints
+    ctx.fillStyle = COLORS.enemyUp;
+    ctx.fillText('[UP]', CENTER_X, CENTER_Y + 58);
+    ctx.fillStyle = COLORS.enemyDown;
+    ctx.fillText('[DOWN]', CENTER_X, CENTER_Y + 68);
+    ctx.fillStyle = COLORS.enemyLeft;
+    ctx.fillText('[LEFT]', CENTER_X - 30, CENTER_Y + 63);
+    ctx.fillStyle = COLORS.enemyRight;
+    ctx.fillText('[RIGHT]', CENTER_X + 33, CENTER_Y + 63);
+
+    // Start prompt
+    if (frameCount % 60 < 40) {
+        ctx.fillStyle = COLORS.score;
+        ctx.font = '8px monospace';
+        ctx.fillText('PRESS SPACE TO START', CENTER_X, GAME_H - 30);
+    }
+
+    // High score
+    if (highScore > 0) {
+        ctx.fillStyle = COLORS.text;
+        ctx.font = '7px monospace';
+        ctx.fillText('BEST: ' + highScore, CENTER_X, GAME_H - 15);
+    }
+}
+
+function drawGameOver() {
+    // Darken
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(0, 0, GAME_W, GAME_H);
+
+    ctx.fillStyle = COLORS.danger;
+    ctx.font = 'bold 14px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('GAME OVER', CENTER_X, CENTER_Y - 20);
+
+    ctx.fillStyle = COLORS.score;
+    ctx.font = '10px monospace';
+    ctx.fillText('SCORE: ' + score, CENTER_X, CENTER_Y + 5);
+
+    if (score >= highScore && score > 0) {
+        ctx.fillStyle = COLORS.enemyUp;
+        ctx.font = '8px monospace';
+        ctx.fillText('NEW HIGH SCORE!', CENTER_X, CENTER_Y + 20);
+    }
+
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '7px monospace';
+    if (frameCount % 60 < 40) {
+        ctx.fillText('PRESS SPACE TO CONTINUE', CENTER_X, CENTER_Y + 45);
+    }
+}
+
+// ============ GAME LOOP ============
+function gameLoop() {
+    update();
+    draw();
+    // Clear justPressed at end of frame
+    for (const key in justPressed) justPressed[key] = false;
+    requestAnimationFrame(gameLoop);
+}
+
+// Start!
+gameLoop();
+</script>
+</body>
+</html>
