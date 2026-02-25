@@ -9,91 +9,22 @@
         body {
             background: #1a1a2e;
             display: flex;
-            flex-direction: column;
             justify-content: center;
             align-items: center;
             height: 100vh;
             overflow: hidden;
             font-family: monospace;
             image-rendering: pixelated;
-            user-select: none;
-            -webkit-user-select: none;
-            touch-action: none;
         }
         canvas {
             border: 4px solid #e94560;
             image-rendering: pixelated;
             image-rendering: crisp-edges;
         }
-        #touch-controls {
-            display: none;
-            margin-top: 12px;
-            gap: 20px;
-            align-items: center;
-            justify-content: center;
-        }
-        .dpad {
-            display: grid;
-            grid-template-columns: 48px 48px 48px;
-            grid-template-rows: 48px 48px 48px;
-            gap: 4px;
-        }
-        .dpad-btn {
-            width: 48px;
-            height: 48px;
-            border: 2px solid #e94560;
-            border-radius: 8px;
-            background: rgba(233, 69, 96, 0.15);
-            color: #e94560;
-            font-size: 22px;
-            font-family: monospace;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            cursor: pointer;
-            -webkit-tap-highlight-color: transparent;
-        }
-        .dpad-btn:active, .dpad-btn.active {
-            background: rgba(233, 69, 96, 0.5);
-        }
-        .dpad-spacer { visibility: hidden; }
-        .action-btn {
-            width: 80px;
-            height: 80px;
-            border: 2px solid #ffe66d;
-            border-radius: 50%;
-            background: rgba(255, 230, 109, 0.15);
-            color: #ffe66d;
-            font-size: 13px;
-            font-weight: bold;
-            font-family: monospace;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            cursor: pointer;
-            -webkit-tap-highlight-color: transparent;
-        }
-        .action-btn:active, .action-btn.active {
-            background: rgba(255, 230, 109, 0.5);
-        }
     </style>
 </head>
 <body>
 <canvas id="game"></canvas>
-<div id="touch-controls">
-    <div class="dpad">
-        <div class="dpad-spacer"></div>
-        <div class="dpad-btn" data-dir="up">&#9650;</div>
-        <div class="dpad-spacer"></div>
-        <div class="dpad-btn" data-dir="left">&#9664;</div>
-        <div class="dpad-spacer"></div>
-        <div class="dpad-btn" data-dir="right">&#9654;</div>
-        <div class="dpad-spacer"></div>
-        <div class="dpad-btn" data-dir="down">&#9660;</div>
-        <div class="dpad-spacer"></div>
-    </div>
-    <div class="action-btn" id="action-btn">START</div>
-</div>
 <script>
 // ============ SETUP ============
 const canvas = document.getElementById('game');
@@ -101,32 +32,11 @@ const ctx = canvas.getContext('2d');
 
 const GAME_W = 256;
 const GAME_H = 256;
+const SCALE = 3;
 canvas.width = GAME_W;
 canvas.height = GAME_H;
-
-// Responsive scaling — fit canvas to screen, leaving room for touch controls on mobile
-const isTouchDevice = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
-const touchControls = document.getElementById('touch-controls');
-
-function resizeCanvas() {
-    const maxW = window.innerWidth - 16;
-    const maxH = isTouchDevice ? window.innerHeight * 0.5 : window.innerHeight - 32;
-    let scale;
-    if (isTouchDevice) {
-        // Fractional scaling on mobile for best fit
-        scale = Math.min(maxW / GAME_W, maxH / GAME_H);
-    } else {
-        scale = Math.max(1, Math.floor(Math.min(maxW / GAME_W, maxH / GAME_H)));
-    }
-    canvas.style.width = Math.floor(GAME_W * scale) + 'px';
-    canvas.style.height = Math.floor(GAME_H * scale) + 'px';
-}
-resizeCanvas();
-window.addEventListener('resize', resizeCanvas);
-
-if (isTouchDevice) {
-    touchControls.style.display = 'flex';
-}
+canvas.style.width = GAME_W * SCALE + 'px';
+canvas.style.height = GAME_H * SCALE + 'px';
 
 const CENTER_X = GAME_W / 2;
 const CENTER_Y = GAME_H / 2;
@@ -151,70 +61,108 @@ const COLORS = {
     mazeEnd: '#e9c46a',
     mazeEnemy: '#e76f51',
     mazeSafe: '#7209b7',
-    // Battle system
-    soul: '#ff0000',
-    soulHit: '#880000',
-    boxBorder: '#ffffff',
-    boxFill: '#000000',
-    bone: '#ffffff',
-    beam: '#ff6600',
-    hpFill: '#ffff00',
-    hpDrain: '#ff0000',
-    hpBg: '#444400',
-    projectile1: '#53d8fb',
-    projectile2: '#ff6b6b',
-    projectile3: '#ffe66d',
+    dojoFloor: '#8B6914',
+    dojoFloorAlt: '#7A5C10',
+    dojoWall: '#d4c5a9',
+    dojoBorder: '#5a3e1b',
+    dojoBanner: '#c0392b',
 };
 
+// ============ ELEMENTS & PROGRESSION ============
+const ELEMENTS = [
+    {
+        name: 'FIRE', kanji: '\u706B', primary: '#ff6b35', accent: '#ff4500',
+        abilities: [
+            { name: 'Fire Kick', unlockScore: 10000, desc: 'KILL DIR 80PX +5', key: 'Z', cooldown: 180 },
+            { name: 'Flame Ultra', unlockScore: 20000, desc: 'EXPLODE 100PX', key: 'X', cooldown: 480 },
+            { name: 'Meteor Drop', unlockScore: 40000, desc: 'MEGA SLAM 65PX', key: 'C', cooldown: 900 },
+        ],
+    },
+    {
+        name: 'ICE', kanji: '\u6C37', primary: '#53d8fb', accent: '#a8e6ff',
+        abilities: [
+            { name: 'Frost Kick', unlockScore: 10000, desc: 'SLOW DIR 80PX', key: 'Z', cooldown: 180 },
+            { name: 'Blizzard Ultra', unlockScore: 20000, desc: 'SLOW ALL 3SEC', key: 'X', cooldown: 480 },
+            { name: 'Frost Slam', unlockScore: 40000, desc: 'FREEZE 70PX', key: 'C', cooldown: 900 },
+        ],
+    },
+    {
+        name: 'LIGHTNING', kanji: '\u96F7', primary: '#ffe66d', accent: '#fff8a0',
+        abilities: [
+            { name: 'Thunder Kick', unlockScore: 10000, desc: 'HIT + CHAIN 1', key: 'Z', cooldown: 180 },
+            { name: 'Storm Ultra', unlockScore: 20000, desc: 'CHAIN UP TO 3', key: 'X', cooldown: 480 },
+            { name: 'Thunder Drop', unlockScore: 40000, desc: 'STUN AOE 55PX', key: 'C', cooldown: 900 },
+        ],
+    },
+];
+
+let totalScore = parseInt(localStorage.getItem('reflexTotalScore')) || 0;
+let selectedElement = parseInt(localStorage.getItem('reflexElement')) || 0;
+let elementSelectCursor = 0;
+
+function getUnlockedLevel(elemIdx) {
+    let lvl = 0;
+    for (let i = 0; i < ELEMENTS[elemIdx].abilities.length; i++) {
+        if (totalScore >= ELEMENTS[elemIdx].abilities[i].unlockScore) lvl = i + 1;
+    }
+    return lvl;
+}
+function getElementPrimary() { return ELEMENTS[selectedElement].primary; }
+function getElementAccent() { return ELEMENTS[selectedElement].accent; }
+function hexToRgba(hex, alpha) {
+    let r = parseInt(hex.slice(1, 3), 16);
+    let g = parseInt(hex.slice(3, 5), 16);
+    let b = parseInt(hex.slice(5, 7), 16);
+    return 'rgba(' + r + ',' + g + ',' + b + ',' + alpha + ')';
+}
+
 // ============ GAME STATE ============
-let state = 'menu'; // menu, diff_select, playing, gameover, maze_playing, maze_gameover, maze_levelcomplete, maze_victory
+let state = 'menu'; // menu, element_select, playing, gameover, maze_playing, maze_gameover, maze_levelcomplete, maze_victory
 let gameMode = 'reflex'; // reflex or maze
 let menuSelection = 0; // 0 = reflex, 1 = maze
-
-// Difficulty system (reflex mode only)
-let diffSelection = 2; // 0-4, default Medium
-const DIFF_NAMES = ['PEACEFUL', 'EASY', 'MEDIUM', 'HARD', 'INSANE'];
-const DIFF_SPEEDS = [0.7, 0.8, 0.9, 1.0, 1.1];
-const DIFF_COLORS = ['#2a9d8f', '#a8e6cf', '#ffe66d', '#ff6b6b', '#e94560'];
-let diffSpeed = 0.9; // current difficulty speed multiplier
 let score = 0;
 let highScore = parseInt(localStorage.getItem('reflexFighterHigh')) || 0;
+let lives = 3;
+let enemies = [];
 let particles = [];
+let kickEffect = null;
 let shakeTimer = 0;
+let spawnTimer = 0;
+let spawnInterval = 90;
+let minSpawnInterval = 15;
+let enemySpeed = 0.3;
 let survivalTime = 0;
 let frameCount = 0;
+let comboCount = 0;
+let comboTimer = 0;
 let flashTimer = 0;
 
-// ============ BATTLE SYSTEM STATE ============
-let soul = { x: 0, y: 0 };
-const SOUL_SPEED = 2.2;
-const SOUL_SIZE = 6;
+// Player animation (reflex mode)
+let playerAction = 'idle';
+let playerActionTimer = 0;
 
-// Battle box (centered on screen)
-const BOX_LEFT = 48;
-const BOX_TOP = 56;
-const BOX_RIGHT = 208;
-const BOX_BOTTOM = 200;
-const BOX_W = BOX_RIGHT - BOX_LEFT;
-const BOX_H = BOX_BOTTOM - BOX_TOP;
+// Ultra punch (hold to charge)
+let holdTimerLeft = 0;
+let holdTimerRight = 0;
+let ultraPunchDir = null;   // 'left' or 'right' when firing
+let ultraPunchTimer = 0;    // visual effect timer
+const ULTRA_CHARGE = 30;    // frames to hold (~0.5s)
 
-// HP system
-let hp = 30;
-const MAX_HP = 30;
-let iFrames = 0;
-const I_FRAME_DURATION = 60;
+// Jump / drop kick state
+let playerYOffset = 0;
+let playerVelY = 0;
+let playerGrounded = true;
+let dropKicking = false;
+let dropKickLandTimer = 0;
+const JUMP_FORCE = -4.5;
+const GRAVITY = 0.25;
+const DROP_KICK_FORCE = 6;
 
-// Wave system
-let wave = 0;
-let waveTimer = 0;
-let waveDuration = 0;
-let waveState = 'ready'; // 'ready', 'active', 'rest'
-let readyTimer = 0;
-const READY_DURATION = 60;
-const REST_DURATION = 75;
-
-// Projectiles
-let projectiles = [];
+// Active ability state
+let abilityCooldowns = [0, 0, 0];
+let abilityActiveTimer = 0;
+let activeAbilityIndex = -1;
+let playerFacing = 'right';
 
 // ============ MAZE STATE ============
 let mazeLevel = 1;
@@ -267,53 +215,112 @@ function consumeJustPressed(code) {
     return false;
 }
 
-// ============ TOUCH INPUT ============
-const dirToKey = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' };
-
-document.querySelectorAll('.dpad-btn').forEach(btn => {
-    const dir = btn.dataset.dir;
-    const code = dirToKey[dir];
-
-    btn.addEventListener('touchstart', (e) => {
-        e.preventDefault();
-        if (!keys[code]) justPressed[code] = true;
-        keys[code] = true;
-        btn.classList.add('active');
-    }, { passive: false });
-
-    btn.addEventListener('touchend', (e) => {
-        e.preventDefault();
-        keys[code] = false;
-        btn.classList.remove('active');
-    }, { passive: false });
-
-    btn.addEventListener('touchcancel', (e) => {
-        keys[code] = false;
-        btn.classList.remove('active');
-    });
-});
-
-const actionBtn = document.getElementById('action-btn');
-actionBtn.addEventListener('touchstart', (e) => {
-    e.preventDefault();
-    if (!keys['Space']) justPressed['Space'] = true;
-    keys['Space'] = true;
-    actionBtn.classList.add('active');
-}, { passive: false });
-actionBtn.addEventListener('touchend', (e) => {
-    e.preventDefault();
-    keys['Space'] = false;
-    actionBtn.classList.remove('active');
-}, { passive: false });
-actionBtn.addEventListener('touchcancel', () => {
-    keys['Space'] = false;
-    actionBtn.classList.remove('active');
-});
-
-// Prevent scrolling/zooming on the whole page
-document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
-
 // ============ PIXEL ART DRAWING HELPERS ============
+
+function drawPlayer(x, y, action) {
+    const c = COLORS.player;
+    const o = COLORS.playerOutline;
+
+    ctx.fillStyle = o;
+    ctx.fillRect(x - 4, y - 14, 8, 8);
+    ctx.fillStyle = c;
+    ctx.fillRect(x - 3, y - 13, 6, 6);
+
+    ctx.fillStyle = o;
+    ctx.fillRect(x - 3, y - 6, 6, 10);
+    ctx.fillStyle = c;
+    ctx.fillRect(x - 2, y - 5, 4, 8);
+
+    ctx.fillStyle = o;
+    if (action === 'jump') {
+        // Tucked legs (shorter)
+        ctx.fillRect(x - 3, y + 4, 3, 3);
+        ctx.fillRect(x + 1, y + 4, 3, 3);
+    } else if (action === 'drop_kick') {
+        // One leg extended down with kick glow
+        ctx.fillRect(x - 3, y + 4, 3, 3);
+        ctx.fillRect(x, y + 4, 3, 10);
+        ctx.fillStyle = (state === 'playing' || state === 'gameover') ? getElementPrimary() : COLORS.kick;
+        ctx.fillRect(x - 1, y + 12, 4, 6);
+    } else if (action === 'drop_land') {
+        // Wide crouching stance
+        ctx.fillRect(x - 5, y + 4, 4, 4);
+        ctx.fillRect(x + 2, y + 4, 4, 4);
+    } else if (action === 'ability_cast') {
+        // Wide power stance
+        ctx.fillRect(x - 5, y + 4, 4, 5);
+        ctx.fillRect(x + 2, y + 4, 4, 5);
+    } else {
+        ctx.fillRect(x - 3, y + 4, 3, 6);
+        ctx.fillRect(x + 1, y + 4, 3, 6);
+    }
+
+    ctx.fillStyle = o;
+    let ePrim = (state === 'playing' || state === 'gameover') ? getElementPrimary() : COLORS.score;
+    let eAcc = (state === 'playing' || state === 'gameover') ? getElementAccent() : COLORS.kick;
+    if (action === 'ultra_left') {
+        ctx.fillRect(x + 3, y - 5, 4, 3);
+        ctx.fillStyle = ePrim;
+        ctx.fillRect(x - 20, y - 6, 16, 5);
+        ctx.fillStyle = eAcc;
+        ctx.fillRect(x - 22, y - 7, 4, 7);
+    } else if (action === 'ultra_right') {
+        ctx.fillRect(x - 6, y - 5, 4, 3);
+        ctx.fillStyle = ePrim;
+        ctx.fillRect(x + 5, y - 6, 16, 5);
+        ctx.fillStyle = eAcc;
+        ctx.fillRect(x + 19, y - 7, 4, 7);
+    } else if (action === 'kick_left') {
+        ctx.fillRect(x + 3, y - 5, 4, 3);
+        ctx.fillStyle = (state === 'playing' || state === 'gameover') ? getElementPrimary() : COLORS.kick;
+        ctx.fillRect(x - 14, y - 5, 10, 3);
+    } else if (action === 'kick_right') {
+        ctx.fillRect(x - 6, y - 5, 4, 3);
+        ctx.fillStyle = (state === 'playing' || state === 'gameover') ? getElementPrimary() : COLORS.kick;
+        ctx.fillRect(x + 5, y - 5, 10, 3);
+    } else if (action === 'jump') {
+        // Arms raised up
+        ctx.fillRect(x - 7, y - 10, 4, 3);
+        ctx.fillRect(x + 4, y - 10, 4, 3);
+    } else if (action === 'drop_kick') {
+        // Arms swept back
+        ctx.fillRect(x - 8, y - 3, 5, 3);
+        ctx.fillRect(x + 4, y - 3, 5, 3);
+    } else if (action === 'drop_land') {
+        // Arms wide for balance
+        ctx.fillRect(x - 9, y - 4, 6, 3);
+        ctx.fillRect(x + 4, y - 4, 6, 3);
+    } else if (action === 'ability_cast') {
+        // Both arms thrust outward with element glow
+        ctx.fillStyle = ePrim;
+        ctx.fillRect(x - 9, y - 8, 5, 4);
+        ctx.fillRect(x + 5, y - 8, 5, 4);
+    } else {
+        ctx.fillRect(x - 6, y - 5, 4, 3);
+        ctx.fillRect(x + 3, y - 5, 4, 3);
+    }
+}
+
+function drawEnemy(x, y, color, dir) {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(x - 5, y - 10, 10, 18);
+    ctx.fillStyle = color;
+    ctx.fillRect(x - 4, y - 9, 8, 16);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(x - 3, y - 8, 2, 2);
+    ctx.fillRect(x + 1, y - 8, 2, 2);
+    ctx.fillStyle = '#000';
+    if (dir === 'left') {
+        ctx.fillRect(x - 3, y - 9, 3, 1);
+        ctx.fillRect(x + 1, y - 10, 3, 1);
+    } else if (dir === 'right') {
+        ctx.fillRect(x - 3, y - 10, 3, 1);
+        ctx.fillRect(x + 1, y - 9, 3, 1);
+    } else {
+        ctx.fillRect(x - 3, y - 10, 2, 1);
+        ctx.fillRect(x + 1, y - 10, 2, 1);
+    }
+}
 
 // Draw a small pixel character that fits inside maze cells
 function drawMazeCharacter(px, py, size, color) {
@@ -343,135 +350,239 @@ function spawnParticles(x, y, color, count) {
     }
 }
 
-// ============ ATTACK PATTERNS ============
-
-function patternBonesHorizontal(wv, timer, projs) {
-    let interval = Math.max(18, Math.floor((40 - wv * 2) / diffSpeed));
-    if (timer % interval !== 0) return;
-    let gapY = BOX_TOP + 20 + Math.random() * (BOX_H - 40);
-    let gapSize = Math.max(28, 46 - wv * 2);
-    let fromLeft = Math.random() < 0.5;
-    let spd = (0.7 + wv * 0.07) * diffSpeed;
-    for (let y = BOX_TOP; y < BOX_BOTTOM; y += 4) {
-        if (y > gapY - gapSize / 2 && y < gapY + gapSize / 2) continue;
-        projs.push({
-            x: fromLeft ? BOX_LEFT - 4 : BOX_RIGHT + 4, y,
-            vx: fromLeft ? spd : -spd, vy: 0,
-            w: 4, h: 4, color: COLORS.bone, damage: 1, type: 'bone',
+function spawnLightningParticles(x1, y1, x2, y2) {
+    for (let i = 0; i < 6; i++) {
+        let t = i / 6;
+        particles.push({
+            x: x1 + (x2 - x1) * t + (Math.random() - 0.5) * 8,
+            y: y1 + (y2 - y1) * t + (Math.random() - 0.5) * 8,
+            vx: (Math.random() - 0.5) * 2,
+            vy: (Math.random() - 0.5) * 2,
+            life: 10 + Math.random() * 5,
+            color: ELEMENTS[2].primary,
+            size: 2,
         });
     }
 }
 
-function patternFallingProjectiles(wv, timer, projs) {
-    let interval = Math.max(10, Math.floor((24 - wv) / diffSpeed));
-    if (timer % interval !== 0) return;
-    let x = BOX_LEFT + 8 + Math.random() * (BOX_W - 16);
-    projs.push({
-        x, y: BOX_TOP - 4,
-        vx: (Math.random() - 0.5) * 0.2 * diffSpeed, vy: (0.6 + wv * 0.05) * diffSpeed,
-        w: 4, h: 4, color: COLORS.projectile1, damage: 1, type: 'drop',
-    });
-}
-
-function patternBeamsWithGaps(wv, timer, projs) {
-    let interval = Math.max(40, Math.floor((75 - wv * 4) / diffSpeed));
-    if (timer % interval !== 0) return;
-    let gapX = BOX_LEFT + 20 + Math.random() * (BOX_W - 40);
-    let gapSize = Math.max(26, 40 - wv * 1.5);
-    let speed = (0.5 + wv * 0.04) * diffSpeed;
-    for (let x = BOX_LEFT; x < BOX_RIGHT; x += 3) {
-        if (x > gapX - gapSize / 2 && x < gapX + gapSize / 2) continue;
-        projs.push({
-            x, y: BOX_TOP - 4,
-            vx: 0, vy: speed,
-            w: 3, h: 6, color: COLORS.beam, damage: 2, type: 'beam',
-        });
-    }
-}
-
-function patternExpandingRing(wv, timer, projs) {
-    if (timer % Math.max(60, Math.floor((110 - wv * 5) / diffSpeed)) !== 0) return;
-    let cx = (BOX_LEFT + BOX_RIGHT) / 2;
-    let cy = (BOX_TOP + BOX_BOTTOM) / 2;
-    let count = Math.floor((8 + wv) * diffSpeed);
-    let speed = (0.4 + wv * 0.04) * diffSpeed;
-    for (let i = 0; i < count; i++) {
-        let angle = (Math.PI * 2 / count) * i;
-        projs.push({
-            x: cx, y: cy,
-            vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
-            w: 3, h: 3, color: COLORS.projectile2, damage: 1, type: 'ring',
-        });
-    }
-}
-
-function patternBouncingBalls(wv, timer, projs) {
-    let interval = Math.max(30, Math.floor((65 - wv * 4) / diffSpeed));
-    if (timer % interval !== 0) return;
-    let side = Math.floor(Math.random() * 4);
-    let x, y, vx, vy;
-    let speed = (0.6 + wv * 0.04) * diffSpeed;
-    switch (side) {
-        case 0: x = BOX_LEFT; y = BOX_TOP + Math.random() * BOX_H; vx = speed; vy = (Math.random()-0.5)*speed; break;
-        case 1: x = BOX_RIGHT; y = BOX_TOP + Math.random() * BOX_H; vx = -speed; vy = (Math.random()-0.5)*speed; break;
-        case 2: x = BOX_LEFT + Math.random() * BOX_W; y = BOX_TOP; vx = (Math.random()-0.5)*speed; vy = speed; break;
-        case 3: x = BOX_LEFT + Math.random() * BOX_W; y = BOX_BOTTOM; vx = (Math.random()-0.5)*speed; vy = -speed; break;
-    }
-    projs.push({
-        x, y, vx, vy,
-        w: 5, h: 5, color: COLORS.projectile3, damage: 1, type: 'bounce',
-        bounces: 3 + Math.floor(wv / 3),
-    });
-}
-
-function patternCrissCross(wv, timer, projs) {
-    let interval = Math.max(12, Math.floor((28 - wv) / diffSpeed));
-    if (timer % interval !== 0) return;
-    let speed = (0.7 + wv * 0.06) * diffSpeed;
-    let phase = (timer / interval) % 2;
-    if (phase < 1) {
-        let startY = BOX_TOP + (timer * 1.7) % BOX_H;
-        projs.push({ x: BOX_LEFT - 2, y: startY, vx: speed, vy: speed * 0.5, w: 3, h: 3, color: COLORS.projectile1, damage: 1, type: 'cross' });
-    } else {
-        let startY = BOX_TOP + (timer * 2.3) % BOX_H;
-        projs.push({ x: BOX_RIGHT + 2, y: startY, vx: -speed, vy: speed * 0.5, w: 3, h: 3, color: COLORS.projectile2, damage: 1, type: 'cross' });
-    }
-}
-
-const PATTERNS = [
-    patternBonesHorizontal,
-    patternFallingProjectiles,
-    patternBeamsWithGaps,
-    patternExpandingRing,
-    patternBouncingBalls,
-    patternCrissCross,
-];
-
-function getWavePatterns(waveNum) {
-    if (waveNum <= 4) {
-        return [PATTERNS[(waveNum - 1) % 3]];
-    } else if (waveNum <= 8) {
-        let a = PATTERNS[(waveNum - 1) % PATTERNS.length];
-        let b = PATTERNS[waveNum % PATTERNS.length];
-        return [a, b];
-    } else {
-        let picked = [];
-        let indices = [];
-        let count = waveNum >= 12 ? 3 : 2;
-        while (picked.length < count) {
-            let idx = Math.floor(Math.random() * PATTERNS.length);
-            if (!indices.includes(idx)) {
-                indices.push(idx);
-                picked.push(PATTERNS[idx]);
+function executeFireAbility(slot) {
+    shakeTimer = 6;
+    playerAction = 'ability_cast';
+    playerActionTimer = 20;
+    if (slot === 0) {
+        // Z: Fire Kick - kill enemies in faced direction within 80px, +5 bonus each
+        let dirMul = playerFacing === 'left' ? -1 : 1;
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            let e = enemies[i];
+            let dx = e.x - CENTER_X;
+            let dist = Math.sqrt(dx * dx + (e.y - CENTER_Y) ** 2);
+            if (dist < 80 && dx * dirMul > 0) {
+                spawnParticles(e.x, e.y, ELEMENTS[0].primary, 10);
+                enemies.splice(i, 1);
+                comboCount++;
+                comboTimer = 60;
+                score += 10 * comboCount + 5;
             }
         }
-        return picked;
+        spawnParticles(CENTER_X + dirMul * 30, CENTER_Y, ELEMENTS[0].accent, 8);
+    } else if (slot === 1) {
+        // X: Flame Ultra - explosion around player, 100px radius
+        shakeTimer = 12;
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            let e = enemies[i];
+            let dist = Math.sqrt((e.x - CENTER_X) ** 2 + (e.y - CENTER_Y) ** 2);
+            if (dist < 100) {
+                spawnParticles(e.x, e.y, ELEMENTS[0].primary, 14);
+                enemies.splice(i, 1);
+                comboCount++;
+                comboTimer = 60;
+                score += 15 * comboCount;
+            }
+        }
+        for (let p = 0; p < 30; p++) {
+            let angle = (p / 30) * Math.PI * 2;
+            particles.push({
+                x: CENTER_X, y: CENTER_Y,
+                vx: Math.cos(angle) * 3, vy: Math.sin(angle) * 3,
+                life: 20 + Math.random() * 10,
+                color: Math.random() > 0.5 ? ELEMENTS[0].primary : ELEMENTS[0].accent,
+                size: 2 + Math.floor(Math.random() * 2),
+            });
+        }
+    } else if (slot === 2) {
+        // C: Meteor Drop - massive slam 65px radius
+        shakeTimer = 18;
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            let e = enemies[i];
+            let dist = Math.sqrt((e.x - CENTER_X) ** 2 + (e.y - CENTER_Y) ** 2);
+            if (dist < 65) {
+                spawnParticles(e.x, e.y, ELEMENTS[0].accent, 16);
+                enemies.splice(i, 1);
+                comboCount++;
+                comboTimer = 60;
+                score += 20 * comboCount;
+            }
+        }
+        for (let p = 0; p < 40; p++) {
+            particles.push({
+                x: CENTER_X, y: CENTER_Y,
+                vx: (Math.random() - 0.5) * 6, vy: (Math.random() - 0.5) * 6,
+                life: 25 + Math.random() * 15,
+                color: Math.random() > 0.3 ? ELEMENTS[0].primary : '#ff0000',
+                size: 2 + Math.floor(Math.random() * 3),
+            });
+        }
     }
 }
 
-function getWaveDuration(waveNum) {
-    let durationMult = 4.1875 - 3.125 * diffSpeed;
-    return Math.floor(Math.min(600, 300 + waveNum * 30) * durationMult);
+function executeIceAbility(slot) {
+    shakeTimer = 6;
+    playerAction = 'ability_cast';
+    playerActionTimer = 20;
+    if (slot === 0) {
+        // Z: Frost Kick - slow enemies in faced direction within 80px
+        let dirMul = playerFacing === 'left' ? -1 : 1;
+        for (let i = 0; i < enemies.length; i++) {
+            let e = enemies[i];
+            let dx = e.x - CENTER_X;
+            let dist = Math.sqrt(dx * dx + (e.y - CENTER_Y) ** 2);
+            if (dist < 80 && dx * dirMul > 0) {
+                e.slowTimer = Math.max(e.slowTimer, 120);
+                spawnParticles(e.x, e.y, ELEMENTS[1].accent, 6);
+            }
+        }
+        spawnParticles(CENTER_X + dirMul * 30, CENTER_Y, ELEMENTS[1].primary, 8);
+    } else if (slot === 1) {
+        // X: Blizzard Ultra - slow ALL enemies
+        for (let i = 0; i < enemies.length; i++) {
+            enemies[i].slowTimer = Math.max(enemies[i].slowTimer, 180);
+            spawnParticles(enemies[i].x, enemies[i].y, ELEMENTS[1].accent, 4);
+        }
+        for (let p = 0; p < 20; p++) {
+            spawnParticles(Math.random() * GAME_W, Math.random() * GAME_H, ELEMENTS[1].accent, 2);
+        }
+    } else if (slot === 2) {
+        // C: Frost Slam - freeze enemies within 70px
+        shakeTimer = 12;
+        for (let i = 0; i < enemies.length; i++) {
+            let e = enemies[i];
+            let dist = Math.sqrt((e.x - CENTER_X) ** 2 + (e.y - CENTER_Y) ** 2);
+            if (dist < 70) {
+                e.stunTimer = Math.max(e.stunTimer, 90);
+                spawnParticles(e.x, e.y, ELEMENTS[1].primary, 10);
+            }
+        }
+        for (let p = 0; p < 24; p++) {
+            let angle = (p / 24) * Math.PI * 2;
+            particles.push({
+                x: CENTER_X + Math.cos(angle) * 35, y: CENTER_Y + Math.sin(angle) * 35,
+                vx: Math.cos(angle) * 1.5, vy: Math.sin(angle) * 1.5,
+                life: 20, color: ELEMENTS[1].accent, size: 2,
+            });
+        }
+    }
+}
+
+function executeLightningAbility(slot) {
+    shakeTimer = 6;
+    playerAction = 'ability_cast';
+    playerActionTimer = 20;
+    if (slot === 0) {
+        // Z: Thunder Kick - hit closest enemy + chain to 1 more
+        let closest = null, closestDist = Infinity;
+        for (let e of enemies) {
+            let dist = Math.sqrt((e.x - CENTER_X) ** 2 + (e.y - CENTER_Y) ** 2);
+            if (dist < closestDist) { closest = e; closestDist = dist; }
+        }
+        if (closest) {
+            let ex = closest.x, ey = closest.y;
+            spawnParticles(ex, ey, ELEMENTS[2].primary, 12);
+            spawnLightningParticles(CENTER_X, CENTER_Y, ex, ey);
+            enemies.splice(enemies.indexOf(closest), 1);
+            comboCount++; comboTimer = 60;
+            score += 10 * comboCount;
+            let chain = null, chainDist = Infinity;
+            for (let e of enemies) {
+                let d = Math.sqrt((e.x - ex) ** 2 + (e.y - ey) ** 2);
+                if (d < 60 && d < chainDist) { chain = e; chainDist = d; }
+            }
+            if (chain) {
+                spawnParticles(chain.x, chain.y, ELEMENTS[2].accent, 10);
+                spawnLightningParticles(ex, ey, chain.x, chain.y);
+                enemies.splice(enemies.indexOf(chain), 1);
+                comboCount++;
+                score += 10 * comboCount;
+            }
+        }
+    } else if (slot === 1) {
+        // X: Storm Ultra - hit closest + chain to up to 3 more
+        shakeTimer = 10;
+        let closest = null, closestDist = Infinity;
+        for (let e of enemies) {
+            let dist = Math.sqrt((e.x - CENTER_X) ** 2 + (e.y - CENTER_Y) ** 2);
+            if (dist < closestDist) { closest = e; closestDist = dist; }
+        }
+        if (closest) {
+            let lastX = closest.x, lastY = closest.y;
+            spawnParticles(lastX, lastY, ELEMENTS[2].primary, 14);
+            spawnLightningParticles(CENTER_X, CENTER_Y, lastX, lastY);
+            enemies.splice(enemies.indexOf(closest), 1);
+            comboCount++; comboTimer = 60;
+            score += 15 * comboCount;
+            for (let c = 0; c < 3; c++) {
+                let chain = null, chainDist = Infinity;
+                for (let e of enemies) {
+                    let d = Math.sqrt((e.x - lastX) ** 2 + (e.y - lastY) ** 2);
+                    if (d < 80 && d < chainDist) { chain = e; chainDist = d; }
+                }
+                if (!chain) break;
+                spawnParticles(chain.x, chain.y, ELEMENTS[2].accent, 8);
+                spawnLightningParticles(lastX, lastY, chain.x, chain.y);
+                lastX = chain.x; lastY = chain.y;
+                enemies.splice(enemies.indexOf(chain), 1);
+                comboCount++;
+                score += 15 * comboCount;
+            }
+        }
+    } else if (slot === 2) {
+        // C: Thunder Drop - AoE stun within 55px
+        shakeTimer = 14;
+        for (let i = 0; i < enemies.length; i++) {
+            let e = enemies[i];
+            let dist = Math.sqrt((e.x - CENTER_X) ** 2 + (e.y - CENTER_Y) ** 2);
+            if (dist < 55) {
+                e.stunTimer = Math.max(e.stunTimer, 60);
+                spawnParticles(e.x, e.y, ELEMENTS[2].primary, 8);
+            }
+        }
+        for (let p = 0; p < 16; p++) {
+            let angle = (p / 16) * Math.PI * 2;
+            particles.push({
+                x: CENTER_X, y: CENTER_Y,
+                vx: Math.cos(angle) * 2.5 + (Math.random() - 0.5),
+                vy: Math.sin(angle) * 2.5 + (Math.random() - 0.5),
+                life: 15 + Math.random() * 10,
+                color: Math.random() > 0.5 ? ELEMENTS[2].primary : ELEMENTS[2].accent,
+                size: 2,
+            });
+        }
+    }
+}
+
+// ============ REFLEX MODE: ENEMY SPAWNING ============
+function spawnReflexEnemy() {
+    const dirNames = ['left', 'right'];
+    const dir = dirNames[Math.floor(Math.random() * 2)];
+    const colorMap = { up: COLORS.enemyUp, down: COLORS.enemyDown, left: COLORS.enemyLeft, right: COLORS.enemyRight };
+    let x, y;
+    const margin = 10;
+    switch (dir) {
+        case 'up':    x = CENTER_X + (Math.random() - 0.5) * 20; y = margin; break;
+        case 'down':  x = CENTER_X + (Math.random() - 0.5) * 20; y = GAME_H - margin; break;
+        case 'left':  x = margin; y = CENTER_Y + (Math.random() - 0.5) * 20; break;
+        case 'right': x = GAME_W - margin; y = CENTER_Y + (Math.random() - 0.5) * 20; break;
+    }
+    enemies.push({ x, y, dir, color: colorMap[dir], speed: enemySpeed, slowTimer: 0, stunTimer: 0 });
 }
 
 // ============ MAZE GENERATION ============
@@ -595,22 +706,33 @@ function bfsPath(grid, startR, startC, endR, endC, rows, cols) {
 // ============ GAME RESET FUNCTIONS ============
 function resetReflexGame() {
     score = 0;
-    diffSpeed = DIFF_SPEEDS[diffSelection];
-    hp = MAX_HP;
-    wave = 0;
-    waveTimer = 0;
-    waveDuration = 0;
-    waveState = 'ready';
-    readyTimer = READY_DURATION;
-    projectiles = [];
+    lives = 3;
+    enemies = [];
     particles = [];
-    iFrames = 0;
-    flashTimer = 0;
-    shakeTimer = 0;
-    frameCount = 0;
+    kickEffect = null;
+    spawnTimer = 0;
+    spawnInterval = 90;
+    enemySpeed = 0.3;
     survivalTime = 0;
-    soul.x = (BOX_LEFT + BOX_RIGHT) / 2;
-    soul.y = (BOX_TOP + BOX_BOTTOM) / 2;
+    frameCount = 0;
+    comboCount = 0;
+    comboTimer = 0;
+    playerAction = 'idle';
+    playerActionTimer = 0;
+    flashTimer = 0;
+    playerYOffset = 0;
+    playerVelY = 0;
+    playerGrounded = true;
+    dropKicking = false;
+    dropKickLandTimer = 0;
+    holdTimerLeft = 0;
+    holdTimerRight = 0;
+    ultraPunchDir = null;
+    ultraPunchTimer = 0;
+    abilityCooldowns = [0, 0, 0];
+    abilityActiveTimer = 0;
+    activeAbilityIndex = -1;
+    playerFacing = 'right';
 }
 
 function setupMazeLevel(level) {
@@ -661,118 +783,219 @@ function resetMazeGame() {
     setupMazeLevel(1);
 }
 
-// ============ REFLEX MODE UPDATE (Undertale Battle) ============
-function updateSoulMovement() {
-    let dx = 0, dy = 0;
-    if (keys['ArrowLeft'])  dx -= 1;
-    if (keys['ArrowRight']) dx += 1;
-    if (keys['ArrowUp'])    dy -= 1;
-    if (keys['ArrowDown'])  dy += 1;
-    if (dx !== 0 && dy !== 0) { dx *= 0.707; dy *= 0.707; }
-    soul.x += dx * SOUL_SPEED;
-    soul.y += dy * SOUL_SPEED;
-    let half = SOUL_SIZE / 2;
-    if (soul.x - half < BOX_LEFT) soul.x = BOX_LEFT + half;
-    if (soul.x + half > BOX_RIGHT) soul.x = BOX_RIGHT - half;
-    if (soul.y - half < BOX_TOP) soul.y = BOX_TOP + half;
-    if (soul.y + half > BOX_BOTTOM) soul.y = BOX_BOTTOM - half;
-}
-
+// ============ REFLEX MODE UPDATE ============
 function updateReflex() {
     frameCount++;
-    survivalTime++;
+
+    if (playerActionTimer > 0) {
+        playerActionTimer--;
+        if (playerActionTimer <= 0) playerAction = 'idle';
+    }
 
     if (shakeTimer > 0) shakeTimer--;
     if (flashTimer > 0) flashTimer--;
-    if (iFrames > 0) iFrames--;
 
-    // === WAVE STATE MACHINE ===
-    if (waveState === 'ready') {
-        readyTimer--;
-        if (readyTimer <= 0) {
-            wave++;
-            waveState = 'active';
-            waveTimer = 0;
-            waveDuration = getWaveDuration(wave);
-            score += wave * 50;
-        }
-        updateSoulMovement();
-        updateParticles();
-        return;
+    if (comboTimer > 0) {
+        comboTimer--;
+        if (comboTimer <= 0) comboCount = 0;
     }
 
-    if (waveState === 'rest') {
-        readyTimer--;
-        if (readyTimer <= 0) {
-            waveState = 'ready';
-            readyTimer = READY_DURATION;
-        }
-        updateSoulMovement();
-        updateParticles();
-        projectiles = [];
-        return;
+    // --- JUMP ---
+    if (consumeJustPressed('ArrowUp') && playerGrounded) {
+        playerVelY = JUMP_FORCE;
+        playerGrounded = false;
+        playerAction = 'jump';
+        playerActionTimer = 999; // hold pose until landing
     }
 
-    // waveState === 'active'
-    waveTimer++;
-
-    let patterns = getWavePatterns(wave);
-    for (let pat of patterns) {
-        pat(wave, waveTimer, projectiles);
+    // --- DROP KICK (air only) ---
+    if (consumeJustPressed('ArrowDown') && !playerGrounded && !dropKicking) {
+        dropKicking = true;
+        playerVelY = DROP_KICK_FORCE;
+        playerAction = 'drop_kick';
+        playerActionTimer = 999;
     }
 
-    if (waveTimer >= waveDuration) {
-        waveState = 'rest';
-        readyTimer = REST_DURATION;
-        projectiles = [];
-    }
-
-    updateSoulMovement();
-
-    // === UPDATE PROJECTILES ===
-    for (let i = projectiles.length - 1; i >= 0; i--) {
-        let p = projectiles[i];
-        p.x += p.vx;
-        p.y += p.vy;
-
-        if (p.type === 'bounce') {
-            if (p.x <= BOX_LEFT || p.x + p.w >= BOX_RIGHT) { p.vx *= -1; p.bounces--; }
-            if (p.y <= BOX_TOP || p.y + p.h >= BOX_BOTTOM) { p.vy *= -1; p.bounces--; }
-            if (p.bounces <= 0) { projectiles.splice(i, 1); continue; }
-        }
-
-        if (p.type !== 'bounce') {
-            if (p.x + p.w < BOX_LEFT - 10 || p.x > BOX_RIGHT + 10 ||
-                p.y + p.h < BOX_TOP - 10 || p.y > BOX_BOTTOM + 10) {
-                projectiles.splice(i, 1);
-                continue;
-            }
-        }
-
-        // Collision with soul (smaller hitbox for fairness)
-        if (iFrames <= 0) {
-            let sh = { x: soul.x - 2, y: soul.y - 2, w: 4, h: 4 };
-            if (p.x < sh.x + sh.w && p.x + p.w > sh.x &&
-                p.y < sh.y + sh.h && p.y + p.h > sh.y) {
-                hp -= p.damage;
-                iFrames = I_FRAME_DURATION;
-                shakeTimer = 8;
-                flashTimer = 5;
-                spawnParticles(soul.x, soul.y, COLORS.danger, 6);
-                projectiles.splice(i, 1);
-
-                if (hp <= 0) {
-                    hp = 0;
-                    state = 'gameover';
-                    score += Math.floor(survivalTime / 60) * 10;
-                    if (score > highScore) {
-                        highScore = score;
-                        localStorage.setItem('reflexFighterHigh', highScore);
-                    }
-                    spawnParticles(soul.x, soul.y, COLORS.soul, 20);
+    // --- SIDE KICKS ---
+    for (let kickDir of ['ArrowLeft', 'ArrowRight']) {
+        if (consumeJustPressed(kickDir)) {
+            let dir = kickDir === 'ArrowLeft' ? 'left' : 'right';
+            playerFacing = dir;
+            playerAction = 'kick_' + dir;
+            playerActionTimer = 10;
+            let hit = false;
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                const e = enemies[i];
+                if (e.dir !== dir) continue;
+                const dist = Math.sqrt((e.x - CENTER_X) ** 2 + (e.y - CENTER_Y) ** 2);
+                if (dist < 55) {
+                    spawnParticles(e.x, e.y, getElementPrimary(), 12);
+                    enemies.splice(i, 1);
+                    hit = true;
+                    comboCount++;
+                    comboTimer = 60;
+                    score += 10 * comboCount;
+                    break;
                 }
-                continue;
             }
+            if (!hit) comboCount = 0;
+        }
+    }
+
+    // --- ULTRA PUNCH (hold to charge) ---
+    if (keys['ArrowLeft']) {
+        holdTimerLeft++;
+        if (holdTimerLeft === ULTRA_CHARGE) {
+            ultraPunchDir = 'left';
+            ultraPunchTimer = 15;
+            playerAction = 'ultra_left';
+            playerActionTimer = 15;
+            playerFacing = 'left';
+            shakeTimer = 10;
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                const e = enemies[i];
+                if (e.dir !== 'left') continue;
+                const dist = Math.sqrt((e.x - CENTER_X) ** 2 + (e.y - CENTER_Y) ** 2);
+                if (dist < 90) {
+                    spawnParticles(e.x, e.y, getElementPrimary(), 16);
+                    enemies.splice(i, 1);
+                    comboCount++;
+                    comboTimer = 60;
+                    score += 25 * comboCount;
+                }
+            }
+        }
+    } else {
+        holdTimerLeft = 0;
+    }
+    if (keys['ArrowRight']) {
+        holdTimerRight++;
+        if (holdTimerRight === ULTRA_CHARGE) {
+            ultraPunchDir = 'right';
+            ultraPunchTimer = 15;
+            playerAction = 'ultra_right';
+            playerActionTimer = 15;
+            playerFacing = 'right';
+            shakeTimer = 10;
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                const e = enemies[i];
+                if (e.dir !== 'right') continue;
+                const dist = Math.sqrt((e.x - CENTER_X) ** 2 + (e.y - CENTER_Y) ** 2);
+                if (dist < 90) {
+                    spawnParticles(e.x, e.y, getElementPrimary(), 16);
+                    enemies.splice(i, 1);
+                    comboCount++;
+                    comboTimer = 60;
+                    score += 25 * comboCount;
+                }
+            }
+        }
+    } else {
+        holdTimerRight = 0;
+    }
+    if (ultraPunchTimer > 0) ultraPunchTimer--;
+
+    // --- ACTIVE ABILITIES (Z / X / C) ---
+    for (let a = 0; a < 3; a++) {
+        if (abilityCooldowns[a] > 0) abilityCooldowns[a]--;
+    }
+    if (abilityActiveTimer > 0) abilityActiveTimer--;
+
+    let ulvl = getUnlockedLevel(selectedElement);
+    let abilityKeys = ['KeyZ', 'KeyX', 'KeyC'];
+    for (let a = 0; a < 3; a++) {
+        if (a + 1 > ulvl) continue;
+        if (abilityCooldowns[a] > 0) continue;
+        if (!consumeJustPressed(abilityKeys[a])) continue;
+        abilityCooldowns[a] = ELEMENTS[selectedElement].abilities[a].cooldown;
+        activeAbilityIndex = a;
+        abilityActiveTimer = 20;
+        if (selectedElement === 0) executeFireAbility(a);
+        else if (selectedElement === 1) executeIceAbility(a);
+        else if (selectedElement === 2) executeLightningAbility(a);
+    }
+
+    // --- JUMP PHYSICS ---
+    if (!playerGrounded) {
+        playerVelY += GRAVITY;
+        playerYOffset += playerVelY;
+        if (playerYOffset >= 0) {
+            playerYOffset = 0;
+            playerVelY = 0;
+            playerGrounded = true;
+            if (dropKicking) {
+                dropKicking = false;
+                dropKickLandTimer = 12;
+                playerAction = 'drop_land';
+                playerActionTimer = 12;
+                shakeTimer = 8;
+                spawnParticles(CENTER_X, CENTER_Y, getElementPrimary(), 10);
+                for (let i = enemies.length - 1; i >= 0; i--) {
+                    const e = enemies[i];
+                    const dist = Math.sqrt((e.x - CENTER_X) ** 2 + (e.y - CENTER_Y) ** 2);
+                    if (dist < 45) {
+                        spawnParticles(e.x, e.y, getElementPrimary(), 12);
+                        enemies.splice(i, 1);
+                        comboCount++;
+                        comboTimer = 60;
+                        score += 10 * comboCount;
+                    }
+                }
+            } else {
+                playerAction = 'idle';
+                playerActionTimer = 0;
+            }
+        }
+    }
+
+    if (dropKickLandTimer > 0) dropKickLandTimer--;
+
+    survivalTime++;
+    let secondsAlive = survivalTime / 60;
+    spawnInterval = Math.max(minSpawnInterval, 90 - secondsAlive * 3);
+    enemySpeed = Math.min(1.2, 0.3 + secondsAlive * 0.025);
+
+    spawnTimer++;
+    if (spawnTimer >= spawnInterval) {
+        spawnTimer = 0;
+        spawnReflexEnemy();
+        if (secondsAlive > 20 && Math.random() < 0.3) spawnReflexEnemy();
+        if (secondsAlive > 40 && Math.random() < 0.2) spawnReflexEnemy();
+    }
+
+    for (let i = enemies.length - 1; i >= 0; i--) {
+        const e = enemies[i];
+        const dx = CENTER_X - e.x;
+        const dy = CENTER_Y - e.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+
+        if (dist < 10) {
+            enemies.splice(i, 1);
+            lives--;
+            shakeTimer = 15;
+            flashTimer = 10;
+            spawnParticles(CENTER_X, CENTER_Y, COLORS.danger, 8);
+            if (lives <= 0) {
+                state = 'gameover';
+                if (score > highScore) {
+                    highScore = score;
+                    localStorage.setItem('reflexFighterHigh', highScore);
+                }
+                totalScore += score;
+                localStorage.setItem('reflexTotalScore', totalScore);
+                spawnParticles(CENTER_X, CENTER_Y, COLORS.player, 20);
+            }
+            continue;
+        }
+        if (e.stunTimer > 0) {
+            e.stunTimer--;
+        } else if (e.slowTimer > 0) {
+            e.slowTimer--;
+            e.x += (dx / dist) * e.speed * 0.4;
+            e.y += (dy / dist) * e.speed * 0.4;
+        } else {
+            e.x += (dx / dist) * e.speed;
+            e.y += (dy / dist) * e.speed;
         }
     }
 
@@ -902,7 +1125,8 @@ function update() {
         if (consumeJustPressed('Space') || consumeJustPressed('Enter')) {
             if (menuSelection === 0) {
                 gameMode = 'reflex';
-                state = 'diff_select';
+                elementSelectCursor = selectedElement;
+                state = 'element_select';
             } else {
                 gameMode = 'maze';
                 state = 'maze_playing';
@@ -915,10 +1139,18 @@ function update() {
         return;
     }
 
-    if (state === 'diff_select') {
-        if (consumeJustPressed('ArrowUp')) diffSelection = Math.max(0, diffSelection - 1);
-        if (consumeJustPressed('ArrowDown')) diffSelection = Math.min(4, diffSelection + 1);
+    if (state === 'element_select') {
+        if (consumeJustPressed('ArrowUp')) {
+            elementSelectCursor--;
+            if (elementSelectCursor < 0) elementSelectCursor = 2;
+        }
+        if (consumeJustPressed('ArrowDown')) {
+            elementSelectCursor++;
+            if (elementSelectCursor > 2) elementSelectCursor = 0;
+        }
         if (consumeJustPressed('Space') || consumeJustPressed('Enter')) {
+            selectedElement = elementSelectCursor;
+            localStorage.setItem('reflexElement', selectedElement);
             state = 'playing';
             resetReflexGame();
         }
@@ -991,8 +1223,8 @@ function draw() {
 
     if (state === 'menu') {
         drawMenu();
-    } else if (state === 'diff_select') {
-        drawDiffSelect();
+    } else if (state === 'element_select') {
+        drawElementSelect();
     } else if (state === 'playing') {
         drawReflexGame();
     } else if (state === 'gameover') {
@@ -1015,166 +1247,357 @@ function draw() {
     ctx.restore();
 }
 
-// ============ REFLEX MODE DRAWING (Undertale Battle) ============
-
-function drawSoulHeart(x, y) {
-    ctx.fillStyle = iFrames > 0 ? COLORS.soulHit : COLORS.soul;
-    let sx = Math.floor(x - 3);
-    let sy = Math.floor(y - 3);
-    ctx.fillRect(sx + 1, sy, 2, 1);
-    ctx.fillRect(sx + 4, sy, 2, 1);
-    ctx.fillRect(sx, sy + 1, 6, 1);
-    ctx.fillRect(sx, sy + 2, 6, 1);
-    ctx.fillRect(sx + 1, sy + 3, 4, 1);
-    ctx.fillRect(sx + 2, sy + 4, 2, 1);
-}
-
+// ============ REFLEX MODE DRAWING ============
 function drawReflexGame() {
-    // Battle box interior
-    ctx.fillStyle = COLORS.boxFill;
-    ctx.fillRect(BOX_LEFT, BOX_TOP, BOX_W, BOX_H);
+    // --- DOJO BACKGROUND ---
+    // Back wall (parchment/cream, upper area)
+    ctx.fillStyle = COLORS.dojoWall;
+    ctx.fillRect(0, 15, GAME_W, CENTER_Y - 15);
 
-    // Battle box border
-    ctx.strokeStyle = COLORS.boxBorder;
-    ctx.lineWidth = 2;
-    ctx.strokeRect(BOX_LEFT - 1, BOX_TOP - 1, BOX_W + 2, BOX_H + 2);
+    // Red banner on wall
+    ctx.fillStyle = COLORS.dojoBanner;
+    ctx.fillRect(CENTER_X - 16, 30, 32, 40);
+    ctx.fillStyle = '#e8d5b0';
+    ctx.fillRect(CENTER_X - 14, 32, 28, 36);
+    ctx.fillStyle = COLORS.dojoBanner;
+    ctx.font = 'bold 18px serif';
+    ctx.textAlign = 'center';
+    // Show element kanji during play, default 道 on menu
+    let bannerKanji = (state === 'playing' || state === 'gameover') ? ELEMENTS[selectedElement].kanji : '\u9053';
+    ctx.fillText(bannerKanji, CENTER_X, 58);
 
-    // Clip projectiles to battle box
-    ctx.save();
+    // Banner rod
+    ctx.fillStyle = COLORS.dojoBorder;
+    ctx.fillRect(CENTER_X - 18, 28, 36, 3);
+    ctx.fillRect(CENTER_X - 18, 69, 36, 3);
+
+    // Dark wood trim (wall/floor border)
+    ctx.fillStyle = COLORS.dojoBorder;
+    ctx.fillRect(0, CENTER_Y, GAME_W, 4);
+
+    // Wooden floor planks
+    for (let py = CENTER_Y + 4; py < GAME_H - 10; py += 8) {
+        ctx.fillStyle = (Math.floor((py - CENTER_Y) / 8) % 2 === 0) ? COLORS.dojoFloor : COLORS.dojoFloorAlt;
+        ctx.fillRect(0, py, GAME_W, 8);
+        // Plank gap lines
+        ctx.fillStyle = 'rgba(0,0,0,0.15)';
+        ctx.fillRect(0, py, GAME_W, 1);
+    }
+
+    // Bottom dark trim
+    ctx.fillStyle = COLORS.dojoBorder;
+    ctx.fillRect(0, GAME_H - 10, GAME_W, 10);
+
+    // --- PLAYER SHADOW ---
+    let shadowScale = 1 + playerYOffset / 60; // smaller when higher
+    if (shadowScale < 0.3) shadowScale = 0.3;
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
     ctx.beginPath();
-    ctx.rect(BOX_LEFT, BOX_TOP, BOX_W, BOX_H);
-    ctx.clip();
+    ctx.ellipse(CENTER_X, CENTER_Y + 8, 10 * shadowScale, 3 * shadowScale, 0, 0, Math.PI * 2);
+    ctx.fill();
 
-    for (let p of projectiles) {
-        ctx.fillStyle = p.color;
-        if (p.type === 'ring' || p.type === 'bounce') {
-            ctx.beginPath();
-            ctx.arc(p.x + p.w / 2, p.y + p.h / 2, p.w / 2, 0, Math.PI * 2);
-            ctx.fill();
-        } else {
-            ctx.fillRect(Math.floor(p.x), Math.floor(p.y), p.w, p.h);
+    // --- ENEMIES ---
+    for (const e of enemies) {
+        const dx = e.x - CENTER_X;
+        const dy = e.y - CENTER_Y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist < 40 && frameCount % 6 < 3) {
+            ctx.fillStyle = 'rgba(255,0,0,0.3)';
+            ctx.fillRect(e.x - 6, e.y - 11, 12, 20);
+        }
+        drawEnemy(e.x, e.y, e.color, e.dir);
+        if (e.stunTimer > 0) {
+            ctx.fillStyle = 'rgba(83, 216, 251, 0.35)';
+            ctx.fillRect(e.x - 5, e.y - 10, 10, 18);
+            if (frameCount % 8 < 4) {
+                ctx.fillStyle = '#a8e6ff';
+                ctx.fillRect(e.x - 3, e.y - 13, 2, 2);
+                ctx.fillRect(e.x + 2, e.y - 12, 2, 2);
+            }
+        } else if (e.slowTimer > 0) {
+            ctx.fillStyle = 'rgba(83, 216, 251, 0.15)';
+            ctx.fillRect(e.x - 5, e.y - 10, 10, 18);
+            if (frameCount % 12 < 6) {
+                ctx.fillStyle = '#53d8fb';
+                ctx.fillRect(e.x - 1, e.y - 13, 2, 2);
+            }
         }
     }
 
-    // Draw soul (blinks during i-frames)
-    if (iFrames <= 0 || Math.floor(iFrames / 3) % 2 === 0) {
-        drawSoulHeart(soul.x, soul.y);
+    // --- CHARGE GLOW (while holding left/right) ---
+    let chargeAmount = Math.max(holdTimerLeft, holdTimerRight);
+    if (chargeAmount > 5 && chargeAmount < ULTRA_CHARGE) {
+        let chargeRatio = (chargeAmount - 5) / (ULTRA_CHARGE - 5);
+        let glowAlpha = chargeRatio * 0.4;
+        let glowRadius = 8 + chargeRatio * 12;
+        ctx.fillStyle = hexToRgba(getElementPrimary(), glowAlpha);
+        ctx.beginPath();
+        ctx.arc(CENTER_X, CENTER_Y + playerYOffset - 4, glowRadius, 0, Math.PI * 2);
+        ctx.fill();
+        // Shake player slightly while charging
+        if (chargeRatio > 0.5 && frameCount % 2 === 0) {
+            drawPlayer(CENTER_X + 1, CENTER_Y + playerYOffset, playerAction);
+        } else {
+            drawPlayer(CENTER_X, CENTER_Y + playerYOffset, playerAction);
+        }
+    } else {
+        drawPlayer(CENTER_X, CENTER_Y + playerYOffset, playerAction);
     }
 
-    ctx.restore();
-
-    // "READY?" text
-    if (waveState === 'ready') {
-        ctx.fillStyle = COLORS.text;
-        ctx.font = 'bold 12px monospace';
-        ctx.textAlign = 'center';
-        let txt = wave === 0 ? 'READY?' : 'WAVE ' + (wave + 1) + ' READY?';
-        ctx.fillText(txt, CENTER_X, BOX_TOP - 12);
+    // --- ULTRA PUNCH SHOCKWAVE ---
+    if (ultraPunchTimer > 0) {
+        let progress = 1 - (ultraPunchTimer / 15);
+        let beamLen = progress * 100;
+        let beamAlpha = (1 - progress) * 0.7;
+        let dir = ultraPunchDir === 'left' ? -1 : 1;
+        ctx.fillStyle = hexToRgba(getElementPrimary(), beamAlpha);
+        ctx.fillRect(
+            dir === -1 ? CENTER_X - beamLen : CENTER_X,
+            CENTER_Y - 8 + playerYOffset,
+            beamLen,
+            16
+        );
+        // Impact flash at the end
+        ctx.fillStyle = hexToRgba(getElementAccent(), (1 - progress) * 0.5);
+        let flashX = CENTER_X + dir * beamLen;
+        ctx.beginPath();
+        ctx.arc(flashX, CENTER_Y + playerYOffset, 10 * (1 - progress), 0, Math.PI * 2);
+        ctx.fill();
     }
 
-    if (waveState === 'rest') {
-        ctx.fillStyle = COLORS.mazeStart;
-        ctx.font = 'bold 10px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('WAVE ' + wave + ' CLEAR!', CENTER_X, BOX_TOP - 12);
+    // --- DROP KICK IMPACT RING ---
+    if (dropKickLandTimer > 0) {
+        let ringProgress = 1 - (dropKickLandTimer / 12);
+        let ringRadius = 10 + ringProgress * 35;
+        ctx.strokeStyle = hexToRgba(getElementPrimary(), (1 - ringProgress) * 0.6);
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(CENTER_X, CENTER_Y + 4, ringRadius, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+
+    // --- ABILITY ACTIVATION EFFECT ---
+    if (abilityActiveTimer > 0 && activeAbilityIndex >= 0) {
+        let progress = 1 - (abilityActiveTimer / 20);
+        let alpha = (1 - progress) * 0.5;
+        let radius = 20 + progress * 60;
+        ctx.strokeStyle = hexToRgba(getElementPrimary(), alpha);
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(CENTER_X, CENTER_Y + playerYOffset, radius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = hexToRgba(getElementAccent(), alpha * 0.3);
+        ctx.beginPath();
+        ctx.arc(CENTER_X, CENTER_Y + playerYOffset, radius * 0.6, 0, Math.PI * 2);
+        ctx.fill();
     }
 
     drawReflexHUD();
 }
 
+function drawArrowIndicator(x, y, dir) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    switch (dir) {
+        case 'up':
+            ctx.fillRect(x - 1, y - 4, 2, 8);
+            ctx.fillRect(x - 3, y - 2, 2, 2);
+            ctx.fillRect(x + 1, y - 2, 2, 2);
+            break;
+        case 'down':
+            ctx.fillRect(x - 1, y - 4, 2, 8);
+            ctx.fillRect(x - 3, y + 2, 2, 2);
+            ctx.fillRect(x + 1, y + 2, 2, 2);
+            break;
+        case 'left':
+            ctx.fillRect(x - 4, y - 1, 8, 2);
+            ctx.fillRect(x - 2, y - 3, 2, 2);
+            ctx.fillRect(x - 2, y + 1, 2, 2);
+            break;
+        case 'right':
+            ctx.fillRect(x - 4, y - 1, 8, 2);
+            ctx.fillRect(x + 2, y - 3, 2, 2);
+            ctx.fillRect(x + 2, y + 1, 2, 2);
+            break;
+    }
+    ctx.restore();
+}
+
 function drawReflexHUD() {
-    // Top area
     ctx.fillStyle = COLORS.score;
     ctx.font = '8px monospace';
     ctx.textAlign = 'left';
-    ctx.fillText('WAVE: ' + wave, 5, 10);
-
-    ctx.textAlign = 'center';
-    ctx.fillText('SCORE: ' + score, CENTER_X, 10);
+    ctx.fillText('SCORE: ' + score, 5, 10);
 
     ctx.fillStyle = COLORS.text;
     ctx.textAlign = 'right';
     ctx.fillText('BEST: ' + highScore, GAME_W - 5, 10);
 
-    // Wave progress bar
-    if (waveState === 'active') {
-        let barY = 16;
-        let barW = 100;
-        let barX = CENTER_X - barW / 2;
-        ctx.fillStyle = '#333';
-        ctx.fillRect(barX, barY, barW, 3);
-        ctx.fillStyle = COLORS.projectile1;
-        ctx.fillRect(barX, barY, barW * (waveTimer / waveDuration), 3);
+    ctx.fillStyle = COLORS.player;
+    for (let i = 0; i < lives; i++) {
+        ctx.fillRect(5 + i * 10, GAME_H - 34, 7, 7);
+        ctx.fillRect(4 + i * 10, GAME_H - 33, 1, 5);
+        ctx.fillRect(12 + i * 10, GAME_H - 33, 1, 5);
+        ctx.fillRect(5 + i * 10, GAME_H - 35, 2, 1);
+        ctx.fillRect(9 + i * 10, GAME_H - 35, 2, 1);
     }
 
-    // HP Bar
-    let hpBarX = BOX_LEFT;
-    let hpBarY = BOX_BOTTOM + 10;
-    let hpBarW = BOX_W;
-    let hpBarH = 8;
+    if (comboCount > 1) {
+        ctx.fillStyle = COLORS.score;
+        ctx.textAlign = 'center';
+        ctx.font = '10px monospace';
+        ctx.fillText(comboCount + 'x COMBO!', CENTER_X, 25);
+    }
 
-    ctx.fillStyle = COLORS.text;
-    ctx.font = '7px monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText('HP', hpBarX - 16, hpBarY + 7);
+    // Ultra punch flash text
+    if (ultraPunchTimer > 8) {
+        ctx.fillStyle = COLORS.score;
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 14px monospace';
+        ctx.fillText('ULTRA!', CENTER_X, 42);
+    }
 
-    ctx.fillStyle = COLORS.hpBg;
-    ctx.fillRect(hpBarX, hpBarY, hpBarW, hpBarH);
+    // Charge bar indicator
+    let chargeDir = holdTimerLeft > holdTimerRight ? holdTimerLeft : holdTimerRight;
+    if (chargeDir > 5 && chargeDir < ULTRA_CHARGE) {
+        let ratio = (chargeDir - 5) / (ULTRA_CHARGE - 5);
+        let barW = 40;
+        let barX = CENTER_X - barW / 2;
+        let barY = GAME_H - 42;
+        ctx.fillStyle = '#333';
+        ctx.fillRect(barX, barY, barW, 4);
+        ctx.fillStyle = ratio > 0.8 ? getElementAccent() : getElementPrimary();
+        ctx.fillRect(barX, barY, barW * ratio, 4);
+        ctx.fillStyle = COLORS.text;
+        ctx.font = '5px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('CHARGING...', CENTER_X, barY - 2);
+    }
 
-    let hpRatio = hp / MAX_HP;
-    ctx.fillStyle = hpRatio > 0.3 ? COLORS.hpFill : COLORS.hpDrain;
-    ctx.fillRect(hpBarX, hpBarY, hpBarW * hpRatio, hpBarH);
+    // Ability HUD (Z, X, C buttons)
+    drawAbilityHUD();
+}
 
-    ctx.strokeStyle = COLORS.boxBorder;
-    ctx.lineWidth = 1;
-    ctx.strokeRect(hpBarX, hpBarY, hpBarW, hpBarH);
+function drawAbilityHUD() {
+    let ulvl = getUnlockedLevel(selectedElement);
+    let elem = ELEMENTS[selectedElement];
+    let btnW = 22;
+    let btnH = 16;
+    let gap = 4;
+    let totalW = btnW * 3 + gap * 2;
+    let startX = CENTER_X - totalW / 2;
+    let startY = GAME_H - 22;
+    let keyLabels = ['Z', 'X', 'C'];
 
-    ctx.fillStyle = COLORS.text;
-    ctx.font = '6px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(hp + ' / ' + MAX_HP, CENTER_X, hpBarY + 7);
+    for (let a = 0; a < 3; a++) {
+        let bx = startX + a * (btnW + gap);
+        let by = startY;
+        let unlocked = (a + 1 <= ulvl);
+        let onCooldown = abilityCooldowns[a] > 0;
+        let cooldownMax = elem.abilities[a].cooldown;
+        let cooldownRatio = onCooldown ? abilityCooldowns[a] / cooldownMax : 0;
 
-    // Difficulty label
-    ctx.fillStyle = DIFF_COLORS[diffSelection];
-    ctx.font = '6px monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText(DIFF_NAMES[diffSelection], 5, GAME_H - 5);
-
-    // Time survived
-    ctx.fillStyle = '#666';
-    ctx.font = '6px monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText(Math.floor(survivalTime / 60) + 's', GAME_W - 5, GAME_H - 5);
+        if (!unlocked) {
+            // Locked
+            ctx.fillStyle = 'rgba(40,40,40,0.8)';
+            ctx.fillRect(bx, by, btnW, btnH);
+            ctx.fillStyle = '#555';
+            // Pixel lock icon
+            ctx.fillRect(bx + btnW / 2 - 2, by + 6, 5, 4);
+            ctx.fillRect(bx + btnW / 2 - 1, by + 4, 3, 2);
+            ctx.fillStyle = '#444';
+            ctx.font = '5px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(keyLabels[a], bx + btnW / 2, by + 15);
+        } else if (onCooldown) {
+            // On cooldown
+            ctx.fillStyle = 'rgba(40,40,40,0.8)';
+            ctx.fillRect(bx, by, btnW, btnH);
+            ctx.fillStyle = hexToRgba(elem.primary, 0.3);
+            let fillH = btnH * (1 - cooldownRatio);
+            ctx.fillRect(bx, by + btnH - fillH, btnW, fillH);
+            ctx.fillStyle = '#777';
+            ctx.font = 'bold 7px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(keyLabels[a], bx + btnW / 2, by + 8);
+            let secsLeft = Math.ceil(abilityCooldowns[a] / 60);
+            ctx.fillStyle = '#aaa';
+            ctx.font = '5px monospace';
+            ctx.fillText(secsLeft + 's', bx + btnW / 2, by + 15);
+        } else {
+            // Ready - pulsing
+            let pulse = 0.6 + Math.sin(frameCount * 0.1) * 0.15;
+            ctx.fillStyle = hexToRgba(elem.primary, pulse);
+            ctx.fillRect(bx, by, btnW, btnH);
+            ctx.strokeStyle = elem.accent;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(bx, by, btnW, btnH);
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 7px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(keyLabels[a], bx + btnW / 2, by + 8);
+            ctx.fillStyle = '#ddd';
+            ctx.font = '4px monospace';
+            ctx.fillText(elem.abilities[a].name.split(' ')[0], bx + btnW / 2, by + 14);
+        }
+    }
 }
 
 function drawReflexGameOver() {
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillStyle = 'rgba(0,0,0,0.7)';
     ctx.fillRect(0, 0, GAME_W, GAME_H);
 
     ctx.fillStyle = COLORS.danger;
     ctx.font = 'bold 14px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('GAME OVER', CENTER_X, CENTER_Y - 30);
+    ctx.fillText('GAME OVER', CENTER_X, CENTER_Y - 40);
+
+    // Element name
+    ctx.fillStyle = getElementPrimary();
+    ctx.font = 'bold 8px monospace';
+    ctx.fillText(ELEMENTS[selectedElement].kanji + ' ' + ELEMENTS[selectedElement].name, CENTER_X, CENTER_Y - 24);
 
     ctx.fillStyle = COLORS.score;
     ctx.font = '10px monospace';
     ctx.fillText('SCORE: ' + score, CENTER_X, CENTER_Y - 8);
 
-    ctx.fillStyle = COLORS.text;
-    ctx.font = '8px monospace';
-    ctx.fillText('WAVES SURVIVED: ' + wave, CENTER_X, CENTER_Y + 10);
-    ctx.fillText('TIME: ' + Math.floor(survivalTime / 60) + 's', CENTER_X, CENTER_Y + 24);
-
     if (score >= highScore && score > 0) {
         ctx.fillStyle = COLORS.enemyUp;
         ctx.font = '8px monospace';
-        ctx.fillText('NEW HIGH SCORE!', CENTER_X, CENTER_Y + 40);
+        ctx.fillText('NEW HIGH SCORE!', CENTER_X, CENTER_Y + 5);
+    }
+
+    // Total score
+    ctx.fillStyle = '#aaa';
+    ctx.font = '7px monospace';
+    ctx.fillText('TOTAL SCORE: ' + totalScore, CENTER_X, CENTER_Y + 20);
+
+    // Next unlock progress
+    let lvl = getUnlockedLevel(selectedElement);
+    if (lvl < 3) {
+        let nextAbility = ELEMENTS[selectedElement].abilities[lvl];
+        let needed = nextAbility.unlockScore;
+        ctx.fillStyle = '#777';
+        ctx.font = '6px monospace';
+        ctx.fillText('NEXT: ' + nextAbility.name + ' (' + totalScore + '/' + needed + ')', CENTER_X, CENTER_Y + 33);
+        // Progress bar
+        let progW = 60;
+        let progX = CENTER_X - progW / 2;
+        let progY = CENTER_Y + 37;
+        ctx.fillStyle = '#333';
+        ctx.fillRect(progX, progY, progW, 3);
+        ctx.fillStyle = getElementPrimary();
+        ctx.fillRect(progX, progY, progW * Math.min(1, totalScore / needed), 3);
+    } else {
+        ctx.fillStyle = getElementAccent();
+        ctx.font = '6px monospace';
+        ctx.fillText('ALL ABILITIES UNLOCKED!', CENTER_X, CENTER_Y + 33);
     }
 
     ctx.fillStyle = COLORS.text;
     ctx.font = '7px monospace';
     if (frameCount % 60 < 40) {
-        ctx.fillText('PRESS SPACE TO CONTINUE', CENTER_X, CENTER_Y + 58);
+        ctx.fillText('PRESS SPACE TO CONTINUE', CENTER_X, CENTER_Y + 55);
     }
 }
 
@@ -1335,6 +1758,79 @@ function drawMazeGameOver() {
 }
 
 // ============ MENU ============
+function drawElementSelect() {
+    ctx.fillStyle = COLORS.player;
+    ctx.font = 'bold 11px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('CHOOSE ELEMENT', CENTER_X, 20);
+
+    ctx.fillStyle = COLORS.score;
+    ctx.font = '6px monospace';
+    ctx.fillText('TOTAL SCORE: ' + totalScore, CENTER_X, 32);
+
+    for (let i = 0; i < 3; i++) {
+        let elem = ELEMENTS[i];
+        let unlockedLvl = getUnlockedLevel(i);
+        let yBase = 42 + i * 68;
+        let isSelected = (i === elementSelectCursor);
+
+        // Box background
+        ctx.fillStyle = isSelected ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.2)';
+        ctx.fillRect(8, yBase, GAME_W - 16, 62);
+
+        // Selection border
+        if (isSelected) {
+            ctx.strokeStyle = elem.primary;
+            ctx.lineWidth = 2;
+            ctx.strokeRect(8, yBase, GAME_W - 16, 62);
+        }
+
+        // Element name
+        ctx.fillStyle = isSelected ? elem.primary : '#666';
+        ctx.font = 'bold 9px monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText(elem.name, 16, yBase + 13);
+
+        // Kanji
+        ctx.fillStyle = isSelected ? elem.accent : '#444';
+        ctx.font = 'bold 12px serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(elem.kanji, GAME_W - 20, yBase + 14);
+
+        // 3 ability rows
+        for (let a = 0; a < 3; a++) {
+            let ab = elem.abilities[a];
+            let ay = yBase + 26 + a * 12;
+            let unlocked = (a + 1 <= unlockedLvl);
+
+            ctx.font = '6px monospace';
+            ctx.textAlign = 'left';
+
+            let keyLabel = ['Z', 'X', 'C'][a];
+            if (unlocked) {
+                ctx.fillStyle = isSelected ? elem.primary : '#777';
+                ctx.fillText('[' + keyLabel + '] ' + ab.name, 16, ay);
+                ctx.fillStyle = isSelected ? '#bbb' : '#555';
+                ctx.textAlign = 'right';
+                ctx.fillText(ab.desc, GAME_W - 14, ay);
+            } else {
+                ctx.fillStyle = '#444';
+                ctx.fillText('[' + keyLabel + '] ???', 16, ay);
+                ctx.textAlign = 'right';
+                ctx.fillText(totalScore + '/' + ab.unlockScore, GAME_W - 14, ay);
+            }
+        }
+    }
+
+    // Controls hint
+    ctx.fillStyle = COLORS.text;
+    ctx.font = '6px monospace';
+    ctx.textAlign = 'center';
+    if (frameCount % 60 < 40) {
+        ctx.fillText('UP/DOWN: SELECT  SPACE: CONFIRM  ESC: BACK', CENTER_X, GAME_H - 6);
+    }
+}
+
 function drawMenu() {
     // Title
     ctx.fillStyle = COLORS.player;
@@ -1372,16 +1868,23 @@ function drawMenu() {
     ctx.fillStyle = COLORS.text;
     ctx.font = '7px monospace';
     if (menuSelection === 0) {
-        drawSoulHeart(CENTER_X, 152);
-        ctx.fillStyle = COLORS.text;
-        ctx.font = '7px monospace';
-        ctx.fillText('DODGE ENEMY ATTACKS!', CENTER_X, 172);
-        ctx.fillText('MOVE YOUR SOUL WITH ARROWS', CENTER_X, 184);
+        drawPlayer(CENTER_X, 148, 'idle');
+        ctx.fillStyle = COLORS.dojoBanner;
+        ctx.font = 'bold 8px monospace';
+        ctx.fillText('DEFEND THE DOJO!', CENTER_X, 170);
 
-        ctx.fillStyle = COLORS.soul;
-        ctx.fillText('SURVIVE THE WAVES', CENTER_X, 200);
-        ctx.fillStyle = COLORS.hpFill;
-        ctx.fillText('30 HP - DON\'T GET HIT!', CENTER_X, 212);
+        ctx.fillStyle = COLORS.text;
+        ctx.font = '6px monospace';
+        ctx.fillText('LEFT/RIGHT: KICK  UP: JUMP', CENTER_X, 184);
+        ctx.fillStyle = COLORS.score;
+        ctx.fillText('HOLD: ULTRA  DOWN(AIR): DROP', CENTER_X, 194);
+        ctx.fillStyle = ELEMENTS[selectedElement].accent;
+        ctx.fillText('Z/X/C: ELEMENT ABILITIES', CENTER_X, 204);
+
+        // Show current element
+        ctx.fillStyle = ELEMENTS[selectedElement].primary;
+        ctx.font = '7px monospace';
+        ctx.fillText(ELEMENTS[selectedElement].kanji + ' ' + ELEMENTS[selectedElement].name + ' ELEMENT', CENTER_X, 218);
     } else {
         ctx.fillStyle = COLORS.mazeStart;
         ctx.font = '7px monospace';
@@ -1411,62 +1914,6 @@ function drawMenu() {
     }
 }
 
-function drawDiffSelect() {
-    // Title
-    ctx.fillStyle = COLORS.soul;
-    ctx.font = 'bold 12px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('SELECT DIFFICULTY', CENTER_X, 40);
-
-    // Difficulty options
-    for (let i = 0; i < 5; i++) {
-        let y = 70 + i * 30;
-        let selected = i === diffSelection;
-
-        // Highlight box
-        if (selected) {
-            ctx.fillStyle = DIFF_COLORS[i];
-            ctx.globalAlpha = 0.2;
-            ctx.fillRect(CENTER_X - 80, y - 10, 160, 22);
-            ctx.globalAlpha = 1;
-            ctx.strokeStyle = DIFF_COLORS[i];
-            ctx.lineWidth = 2;
-            ctx.strokeRect(CENTER_X - 80, y - 10, 160, 22);
-        }
-
-        // Arrow indicator
-        if (selected && frameCount % 40 < 28) {
-            ctx.fillStyle = DIFF_COLORS[i];
-            ctx.font = '8px monospace';
-            ctx.textAlign = 'right';
-            ctx.fillText('>', CENTER_X - 55, y + 4);
-        }
-
-        // Name
-        ctx.fillStyle = selected ? DIFF_COLORS[i] : '#555';
-        ctx.font = selected ? 'bold 10px monospace' : '9px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText(DIFF_NAMES[i], CENTER_X, y + 4);
-
-        // Speed label
-        ctx.font = '6px monospace';
-        ctx.fillStyle = selected ? '#aaa' : '#444';
-        ctx.fillText('x' + DIFF_SPEEDS[i].toFixed(2) + ' SPEED', CENTER_X, y + 14);
-    }
-
-    // Controls hint
-    ctx.fillStyle = COLORS.score;
-    ctx.font = '6px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('UP/DOWN TO SELECT', CENTER_X, GAME_H - 30);
-
-    if (frameCount % 60 < 40) {
-        ctx.fillStyle = COLORS.score;
-        ctx.font = '8px monospace';
-        ctx.fillText('PRESS SPACE TO START', CENTER_X, GAME_H - 15);
-    }
-}
-
 function drawParticles() {
     for (const p of particles) {
         ctx.globalAlpha = p.life / 30;
@@ -1476,25 +1923,10 @@ function drawParticles() {
     ctx.globalAlpha = 1;
 }
 
-// ============ TOUCH: UPDATE ACTION BUTTON LABEL ============
-function updateActionLabel() {
-    if (!isTouchDevice) return;
-    if (state === 'menu') {
-        actionBtn.textContent = 'START';
-    } else if (state === 'diff_select') {
-        actionBtn.textContent = 'GO!';
-    } else if (state === 'playing' || state === 'maze_playing') {
-        actionBtn.textContent = '---';
-    } else {
-        actionBtn.textContent = 'MENU';
-    }
-}
-
 // ============ GAME LOOP ============
 function gameLoop() {
     update();
     draw();
-    updateActionLabel();
     for (const key in justPressed) justPressed[key] = false;
     requestAnimationFrame(gameLoop);
 }
