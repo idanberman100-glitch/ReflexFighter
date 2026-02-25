@@ -20,6 +20,7 @@
             border: 4px solid #e94560;
             image-rendering: pixelated;
             image-rendering: crisp-edges;
+            cursor: none;
         }
     </style>
 </head>
@@ -73,7 +74,7 @@ const ELEMENTS = [
     {
         name: 'FIRE', kanji: '\u706B', primary: '#ff6b35', accent: '#ff4500',
         abilities: [
-            { name: 'Fire Kick', unlockScore: 10000, desc: 'KILL DIR 80PX +5', key: 'Z', cooldown: 180 },
+            { name: 'Fireball', unlockScore: 10000, desc: 'AIM FIRE 40PX +5', key: 'Z', cooldown: 180 },
             { name: 'Flame Ultra', unlockScore: 20000, desc: 'EXPLODE 100PX', key: 'X', cooldown: 480 },
             { name: 'Meteor Drop', unlockScore: 40000, desc: 'MEGA SLAM 65PX', key: 'C', cooldown: 900 },
         ],
@@ -81,7 +82,7 @@ const ELEMENTS = [
     {
         name: 'ICE', kanji: '\u6C37', primary: '#53d8fb', accent: '#a8e6ff',
         abilities: [
-            { name: 'Frost Kick', unlockScore: 10000, desc: 'SLOW DIR 80PX', key: 'Z', cooldown: 180 },
+            { name: 'Snowball', unlockScore: 10000, desc: 'AIM SLOW 40PX', key: 'Z', cooldown: 180 },
             { name: 'Blizzard Ultra', unlockScore: 20000, desc: 'SLOW ALL 3SEC', key: 'X', cooldown: 480 },
             { name: 'Frost Slam', unlockScore: 40000, desc: 'FREEZE 70PX', key: 'C', cooldown: 900 },
         ],
@@ -89,7 +90,7 @@ const ELEMENTS = [
     {
         name: 'LIGHTNING', kanji: '\u96F7', primary: '#ffe66d', accent: '#fff8a0',
         abilities: [
-            { name: 'Thunder Kick', unlockScore: 10000, desc: 'HIT + CHAIN 1', key: 'Z', cooldown: 180 },
+            { name: 'Bolt Strike', unlockScore: 10000, desc: 'AIM HIT+CHAIN', key: 'Z', cooldown: 180 },
             { name: 'Storm Ultra', unlockScore: 20000, desc: 'CHAIN UP TO 3', key: 'X', cooldown: 480 },
             { name: 'Thunder Drop', unlockScore: 40000, desc: 'STUN AOE 55PX', key: 'C', cooldown: 900 },
         ],
@@ -164,6 +165,12 @@ let abilityActiveTimer = 0;
 let activeAbilityIndex = -1;
 let playerFacing = 'right';
 
+// Mouse aiming (for Z projectile)
+let mouseCanvasX = CENTER_X;
+let mouseCanvasY = CENTER_Y;
+let mouseOnCanvas = false;
+let projectiles = [];
+
 // ============ MAZE STATE ============
 let mazeLevel = 1;
 let maxMazeLevel = 5;
@@ -214,6 +221,16 @@ function consumeJustPressed(code) {
     }
     return false;
 }
+
+canvas.addEventListener('mousemove', (e) => {
+    let rect = canvas.getBoundingClientRect();
+    mouseCanvasX = (e.clientX - rect.left) / SCALE;
+    mouseCanvasY = (e.clientY - rect.top) / SCALE;
+    mouseOnCanvas = true;
+});
+canvas.addEventListener('mouseleave', () => {
+    mouseOnCanvas = false;
+});
 
 // ============ PIXEL ART DRAWING HELPERS ============
 
@@ -365,18 +382,32 @@ function spawnLightningParticles(x1, y1, x2, y2) {
     }
 }
 
-function executeFireAbility(slot) {
-    shakeTimer = 6;
-    playerAction = 'ability_cast';
-    playerActionTimer = 20;
-    if (slot === 0) {
-        // Z: Fire Kick - kill enemies in faced direction within 80px, +5 bonus each
-        let dirMul = playerFacing === 'left' ? -1 : 1;
+function spawnElementProjectile(element, targetX, targetY) {
+    targetX = Math.max(8, Math.min(GAME_W - 8, targetX));
+    targetY = Math.max(20, Math.min(GAME_H - 12, targetY));
+    projectiles.push({
+        x: targetX,
+        y: -10,
+        targetX: targetX,
+        targetY: targetY,
+        element: element,
+        timer: 0,
+        duration: 20,
+    });
+}
+
+function projectileLand(proj) {
+    let px = proj.targetX;
+    let py = proj.targetY;
+    let elem = proj.element;
+    shakeTimer = 8;
+
+    if (elem === 0) {
+        // FIRE: Kill enemies within 40px, +5 bonus each
         for (let i = enemies.length - 1; i >= 0; i--) {
             let e = enemies[i];
-            let dx = e.x - CENTER_X;
-            let dist = Math.sqrt(dx * dx + (e.y - CENTER_Y) ** 2);
-            if (dist < 80 && dx * dirMul > 0) {
+            let dist = Math.sqrt((e.x - px) ** 2 + (e.y - py) ** 2);
+            if (dist < 40) {
                 spawnParticles(e.x, e.y, ELEMENTS[0].primary, 10);
                 enemies.splice(i, 1);
                 comboCount++;
@@ -384,7 +415,87 @@ function executeFireAbility(slot) {
                 score += 10 * comboCount + 5;
             }
         }
-        spawnParticles(CENTER_X + dirMul * 30, CENTER_Y, ELEMENTS[0].accent, 8);
+        for (let p = 0; p < 20; p++) {
+            let angle = (p / 20) * Math.PI * 2;
+            particles.push({
+                x: px, y: py,
+                vx: Math.cos(angle) * (1.5 + Math.random() * 1.5),
+                vy: Math.sin(angle) * (1.5 + Math.random() * 1.5),
+                life: 15 + Math.random() * 10,
+                color: Math.random() > 0.5 ? ELEMENTS[0].primary : ELEMENTS[0].accent,
+                size: 2 + Math.floor(Math.random() * 2),
+            });
+        }
+    } else if (elem === 1) {
+        // ICE: Slow enemies within 40px
+        for (let i = 0; i < enemies.length; i++) {
+            let e = enemies[i];
+            let dist = Math.sqrt((e.x - px) ** 2 + (e.y - py) ** 2);
+            if (dist < 40) {
+                e.slowTimer = Math.max(e.slowTimer, 120);
+                spawnParticles(e.x, e.y, ELEMENTS[1].accent, 6);
+            }
+        }
+        for (let p = 0; p < 16; p++) {
+            let angle = (p / 16) * Math.PI * 2;
+            particles.push({
+                x: px, y: py,
+                vx: Math.cos(angle) * (1 + Math.random()),
+                vy: Math.sin(angle) * (1 + Math.random()),
+                life: 18 + Math.random() * 8,
+                color: Math.random() > 0.4 ? ELEMENTS[1].accent : ELEMENTS[1].primary,
+                size: 1 + Math.floor(Math.random() * 2),
+            });
+        }
+    } else if (elem === 2) {
+        // LIGHTNING: Kill closest in 40px + chain to 1 more in 60px
+        let closest = null, closestDist = Infinity;
+        for (let e of enemies) {
+            let dist = Math.sqrt((e.x - px) ** 2 + (e.y - py) ** 2);
+            if (dist < 40 && dist < closestDist) { closest = e; closestDist = dist; }
+        }
+        spawnLightningParticles(px, py - 30, px, py);
+        if (closest) {
+            let ex = closest.x, ey = closest.y;
+            spawnParticles(ex, ey, ELEMENTS[2].primary, 12);
+            spawnLightningParticles(px, py, ex, ey);
+            enemies.splice(enemies.indexOf(closest), 1);
+            comboCount++; comboTimer = 60;
+            score += 10 * comboCount;
+            let chain = null, chainDist = Infinity;
+            for (let e of enemies) {
+                let d = Math.sqrt((e.x - ex) ** 2 + (e.y - ey) ** 2);
+                if (d < 60 && d < chainDist) { chain = e; chainDist = d; }
+            }
+            if (chain) {
+                spawnParticles(chain.x, chain.y, ELEMENTS[2].accent, 10);
+                spawnLightningParticles(ex, ey, chain.x, chain.y);
+                enemies.splice(enemies.indexOf(chain), 1);
+                comboCount++;
+                score += 10 * comboCount;
+            }
+        }
+        for (let p = 0; p < 12; p++) {
+            particles.push({
+                x: px + (Math.random() - 0.5) * 10,
+                y: py + (Math.random() - 0.5) * 10,
+                vx: (Math.random() - 0.5) * 3,
+                vy: (Math.random() - 0.5) * 3,
+                life: 8 + Math.random() * 6,
+                color: Math.random() > 0.5 ? ELEMENTS[2].primary : ELEMENTS[2].accent,
+                size: 2,
+            });
+        }
+    }
+}
+
+function executeFireAbility(slot) {
+    shakeTimer = 6;
+    playerAction = 'ability_cast';
+    playerActionTimer = 20;
+    if (slot === 0) {
+        // Z: Fireball - projectile strikes down at mouse position
+        spawnElementProjectile(0, mouseCanvasX, mouseCanvasY);
     } else if (slot === 1) {
         // X: Flame Ultra - explosion around player, 100px radius
         shakeTimer = 12;
@@ -440,18 +551,8 @@ function executeIceAbility(slot) {
     playerAction = 'ability_cast';
     playerActionTimer = 20;
     if (slot === 0) {
-        // Z: Frost Kick - slow enemies in faced direction within 80px
-        let dirMul = playerFacing === 'left' ? -1 : 1;
-        for (let i = 0; i < enemies.length; i++) {
-            let e = enemies[i];
-            let dx = e.x - CENTER_X;
-            let dist = Math.sqrt(dx * dx + (e.y - CENTER_Y) ** 2);
-            if (dist < 80 && dx * dirMul > 0) {
-                e.slowTimer = Math.max(e.slowTimer, 120);
-                spawnParticles(e.x, e.y, ELEMENTS[1].accent, 6);
-            }
-        }
-        spawnParticles(CENTER_X + dirMul * 30, CENTER_Y, ELEMENTS[1].primary, 8);
+        // Z: Snowball - projectile strikes down at mouse position
+        spawnElementProjectile(1, mouseCanvasX, mouseCanvasY);
     } else if (slot === 1) {
         // X: Blizzard Ultra - slow ALL enemies
         for (let i = 0; i < enemies.length; i++) {
@@ -488,32 +589,8 @@ function executeLightningAbility(slot) {
     playerAction = 'ability_cast';
     playerActionTimer = 20;
     if (slot === 0) {
-        // Z: Thunder Kick - hit closest enemy + chain to 1 more
-        let closest = null, closestDist = Infinity;
-        for (let e of enemies) {
-            let dist = Math.sqrt((e.x - CENTER_X) ** 2 + (e.y - CENTER_Y) ** 2);
-            if (dist < closestDist) { closest = e; closestDist = dist; }
-        }
-        if (closest) {
-            let ex = closest.x, ey = closest.y;
-            spawnParticles(ex, ey, ELEMENTS[2].primary, 12);
-            spawnLightningParticles(CENTER_X, CENTER_Y, ex, ey);
-            enemies.splice(enemies.indexOf(closest), 1);
-            comboCount++; comboTimer = 60;
-            score += 10 * comboCount;
-            let chain = null, chainDist = Infinity;
-            for (let e of enemies) {
-                let d = Math.sqrt((e.x - ex) ** 2 + (e.y - ey) ** 2);
-                if (d < 60 && d < chainDist) { chain = e; chainDist = d; }
-            }
-            if (chain) {
-                spawnParticles(chain.x, chain.y, ELEMENTS[2].accent, 10);
-                spawnLightningParticles(ex, ey, chain.x, chain.y);
-                enemies.splice(enemies.indexOf(chain), 1);
-                comboCount++;
-                score += 10 * comboCount;
-            }
-        }
+        // Z: Bolt Strike - projectile strikes down at mouse position
+        spawnElementProjectile(2, mouseCanvasX, mouseCanvasY);
     } else if (slot === 1) {
         // X: Storm Ultra - hit closest + chain to up to 3 more
         shakeTimer = 10;
@@ -709,6 +786,7 @@ function resetReflexGame() {
     lives = 3;
     enemies = [];
     particles = [];
+    projectiles = [];
     kickEffect = null;
     spawnTimer = 0;
     spawnInterval = 90;
@@ -913,6 +991,32 @@ function updateReflex() {
         if (selectedElement === 0) executeFireAbility(a);
         else if (selectedElement === 1) executeIceAbility(a);
         else if (selectedElement === 2) executeLightningAbility(a);
+    }
+
+    // --- UPDATE PROJECTILES ---
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+        let proj = projectiles[i];
+        proj.timer++;
+        let t = Math.min(proj.timer / proj.duration, 1);
+        let eased = t * t;
+        proj.y = -10 + (proj.targetY - (-10)) * eased;
+        // Trail particles while falling
+        if (proj.timer < proj.duration && proj.timer % 2 === 0) {
+            particles.push({
+                x: proj.x + (Math.random() - 0.5) * 4,
+                y: proj.y - 2,
+                vx: (Math.random() - 0.5) * 0.5,
+                vy: -0.5 - Math.random() * 0.5,
+                life: 6 + Math.random() * 4,
+                color: ELEMENTS[proj.element].primary,
+                size: 1 + Math.floor(Math.random() * 2),
+            });
+        }
+        // Landing
+        if (proj.timer >= proj.duration) {
+            projectileLand(proj);
+            projectiles.splice(i, 1);
+        }
     }
 
     // --- JUMP PHYSICS ---
@@ -1324,6 +1428,41 @@ function drawReflexGame() {
         }
     }
 
+    // --- PROJECTILES ---
+    for (const proj of projectiles) {
+        let elem = proj.element;
+        let color = ELEMENTS[elem].primary;
+        let accent = ELEMENTS[elem].accent;
+        let t = proj.timer / proj.duration;
+        // Target indicator on ground
+        let indicatorAlpha = 0.15 + t * 0.2;
+        ctx.strokeStyle = hexToRgba(color, indicatorAlpha);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(proj.targetX, proj.targetY, 6 + (1 - t) * 8, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = hexToRgba(color, indicatorAlpha);
+        ctx.fillRect(proj.targetX - 3, proj.targetY, 7, 1);
+        ctx.fillRect(proj.targetX, proj.targetY - 3, 1, 7);
+        // Projectile body
+        let size = 4;
+        ctx.fillStyle = accent;
+        ctx.fillRect(proj.x - size / 2, proj.y - size / 2, size, size);
+        ctx.fillStyle = color;
+        ctx.fillRect(proj.x - size / 2 + 1, proj.y - size / 2 + 1, size - 2, size - 2);
+        // Glow
+        let glowAlpha = 0.3 + t * 0.3;
+        ctx.fillStyle = hexToRgba(color, glowAlpha);
+        ctx.beginPath();
+        ctx.arc(proj.x, proj.y, 5 + t * 3, 0, Math.PI * 2);
+        ctx.fill();
+        // Lightning: vertical beam tracer
+        if (elem === 2) {
+            ctx.fillStyle = hexToRgba(accent, 0.1 + t * 0.15);
+            ctx.fillRect(proj.x, -10, 1, proj.y + 10);
+        }
+    }
+
     // --- CHARGE GLOW (while holding left/right) ---
     let chargeAmount = Math.max(holdTimerLeft, holdTimerRight);
     if (chargeAmount > 5 && chargeAmount < ULTRA_CHARGE) {
@@ -1392,7 +1531,31 @@ function drawReflexGame() {
         ctx.fill();
     }
 
+    // --- CROSSHAIR ---
+    drawCrosshair();
+
     drawReflexHUD();
+}
+
+function drawCrosshair() {
+    if (!mouseOnCanvas) return;
+    if (state !== 'playing') return;
+    let cx = mouseCanvasX;
+    let cy = mouseCanvasY;
+    let color = getElementPrimary();
+    let alpha = 0.5 + Math.sin(frameCount * 0.15) * 0.15;
+    ctx.fillStyle = hexToRgba(color, alpha);
+    // Crosshair arms
+    ctx.fillRect(cx - 4, cy, 3, 1);
+    ctx.fillRect(cx + 2, cy, 3, 1);
+    ctx.fillRect(cx, cy - 4, 1, 3);
+    ctx.fillRect(cx, cy + 2, 1, 3);
+    // Corner dots
+    ctx.fillStyle = hexToRgba(color, alpha * 0.5);
+    ctx.fillRect(cx - 3, cy - 3, 1, 1);
+    ctx.fillRect(cx + 3, cy - 3, 1, 1);
+    ctx.fillRect(cx - 3, cy + 3, 1, 1);
+    ctx.fillRect(cx + 3, cy + 3, 1, 1);
 }
 
 function drawArrowIndicator(x, y, dir) {
