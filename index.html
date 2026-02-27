@@ -56,12 +56,6 @@ const COLORS = {
     score: '#ffe66d',
     danger: '#ff0000',
     kick: '#ffffff',
-    mazeWall: '#4a4e69',
-    mazePath: '#22223b',
-    mazeStart: '#2a9d8f',
-    mazeEnd: '#e9c46a',
-    mazeEnemy: '#e76f51',
-    mazeSafe: '#7209b7',
     dojoFloor: '#8B6914',
     dojoFloorAlt: '#7A5C10',
     dojoWall: '#d4c5a9',
@@ -118,9 +112,7 @@ function hexToRgba(hex, alpha) {
 }
 
 // ============ GAME STATE ============
-let state = 'menu'; // menu, element_select, playing, gameover, maze_playing, maze_gameover, maze_levelcomplete, maze_victory
-let gameMode = 'reflex'; // reflex or maze
-let menuSelection = 0; // 0 = reflex, 1 = maze
+let state = 'menu'; // menu, element_select, playing, gameover, tutorial
 let score = 0;
 let highScore = parseInt(localStorage.getItem('reflexFighterHigh')) || 0;
 let lives = 3;
@@ -171,25 +163,28 @@ let mouseCanvasY = CENTER_Y;
 let mouseOnCanvas = false;
 let projectiles = [];
 
-// ============ MAZE STATE ============
-let mazeLevel = 1;
-let maxMazeLevel = 5;
-let mazeGrid = [];
-let mazeRows = 0;
-let mazeCols = 0;
-let mazeCellSize = 0;
-let mazeOffsetX = 0;
-let mazeOffsetY = 0;
-let mazePlayer = { row: 0, col: 0 };
-let mazeEnemy = { row: 0, col: 0 };
-let mazeStart = { row: 0, col: 0 };
-let mazeEnd = { row: 0, col: 0 };
-let mazeEnemyMoveTimer = 0;
-let mazeEnemyMoveInterval = 20; // frames between enemy moves
-let mazePlayerMoveTimer = 0;
-let mazeLevelTime = 0;
-let mazeTotalTime = 0;
-let mazeSafeSpots = []; // dead-end hideouts where enemy can't go
+// Mouse click state (for kick/punch direction)
+let mouseDown = false;
+let mouseJustPressed = false;
+let mouseHoldTimer = 0;
+let mouseDir = 'right'; // 'left' for left-click, 'right' for right-click
+let menuClicked = false; // for menu screen mouse input
+let selectedAbility = 0; // 0=Z, 1=X, 2=C — scrolled with mouse wheel
+let middleClicked = false; // middle mouse button to fire selected ability
+
+// Tutorial state
+let tutorialStep = 0;
+let tutorialTimer = 0;
+let tutorialFeedback = 0;
+let tutorialFreePlay = false;
+const TUTORIAL_STEPS = [
+    { text: 'LEFT CLICK TO KICK LEFT!', hint: 'AN ENEMY APPROACHES FROM THE LEFT' },
+    { text: 'RIGHT CLICK TO KICK RIGHT!', hint: 'NOW FROM THE RIGHT!' },
+    { text: 'HOLD CLICK TO CHARGE ULTRA!', hint: 'HOLD UNTIL IT FIRES!' },
+    { text: 'PRESS UP ARROW TO JUMP!', hint: 'TRY IT!' },
+    { text: 'DOWN IN AIR = DROP KICK!', hint: 'JUMP FIRST, THEN PRESS DOWN!' },
+    { text: 'SCROLL + MIDDLE CLICK!', hint: 'USE YOUR ELEMENT POWER!' },
+];
 
 // Directions
 const DIRS = {
@@ -222,6 +217,10 @@ function consumeJustPressed(code) {
     return false;
 }
 
+function getMouseDir() {
+    return mouseDir;
+}
+
 canvas.addEventListener('mousemove', (e) => {
     let rect = canvas.getBoundingClientRect();
     mouseCanvasX = (e.clientX - rect.left) / SCALE;
@@ -230,6 +229,48 @@ canvas.addEventListener('mousemove', (e) => {
 });
 canvas.addEventListener('mouseleave', () => {
     mouseOnCanvas = false;
+    mouseDown = false;
+    mouseHoldTimer = 0;
+});
+canvas.addEventListener('mousedown', (e) => {
+    if (e.button === 0 || e.button === 2) {
+        mouseDown = true;
+        mouseDir = e.button === 0 ? 'left' : 'right';
+        if (state === 'playing') {
+            mouseJustPressed = true;
+        } else {
+            menuClicked = true;
+        }
+        e.preventDefault();
+    }
+});
+canvas.addEventListener('mouseup', (e) => {
+    if (e.button === 0 || e.button === 2) {
+        mouseDown = false;
+    }
+});
+canvas.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+});
+canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    if (state === 'playing') {
+        if (e.deltaY > 0) {
+            selectedAbility++;
+            if (selectedAbility > 2) selectedAbility = 0;
+        } else if (e.deltaY < 0) {
+            selectedAbility--;
+            if (selectedAbility < 0) selectedAbility = 2;
+        }
+    }
+}, { passive: false });
+canvas.addEventListener('mousedown', (e) => {
+    if (e.button === 1) {
+        e.preventDefault();
+        if (state === 'playing') {
+            middleClicked = true;
+        }
+    }
 });
 
 // ============ PIXEL ART DRAWING HELPERS ============
@@ -336,21 +377,6 @@ function drawEnemy(x, y, color, dir) {
     } else {
         ctx.fillRect(x - 3, y - 10, 2, 1);
         ctx.fillRect(x + 1, y - 10, 2, 1);
-    }
-}
-
-// Draw a small pixel character that fits inside maze cells
-function drawMazeCharacter(px, py, size, color) {
-    let s = Math.max(2, Math.floor(size * 0.6));
-    ctx.fillStyle = '#000';
-    ctx.fillRect(px - Math.floor(s/2) - 1, py - Math.floor(s/2) - 1, s + 2, s + 2);
-    ctx.fillStyle = color;
-    ctx.fillRect(px - Math.floor(s/2), py - Math.floor(s/2), s, s);
-    // Eyes
-    if (s >= 4) {
-        ctx.fillStyle = '#fff';
-        ctx.fillRect(px - Math.floor(s/4), py - Math.floor(s/4), 1, 1);
-        ctx.fillRect(px + Math.floor(s/4), py - Math.floor(s/4), 1, 1);
     }
 }
 
@@ -662,124 +688,6 @@ function spawnReflexEnemy() {
     enemies.push({ x, y, dir, color: colorMap[dir], speed: enemySpeed, slowTimer: 0, stunTimer: 0 });
 }
 
-// ============ MAZE GENERATION ============
-// Uses "recursive backtracker" — imagine digging tunnels through a block of walls
-function generateMaze(rows, cols) {
-    // Each cell has 4 walls: top, right, bottom, left
-    let grid = [];
-    for (let r = 0; r < rows; r++) {
-        grid[r] = [];
-        for (let c = 0; c < cols; c++) {
-            grid[r][c] = { top: true, right: true, bottom: true, left: true, visited: false };
-        }
-    }
-
-    // Start carving from top-left
-    let stack = [{ r: 0, c: 0 }];
-    grid[0][0].visited = true;
-
-    while (stack.length > 0) {
-        let current = stack[stack.length - 1];
-        let r = current.r, c = current.c;
-
-        // Find unvisited neighbors
-        let neighbors = [];
-        if (r > 0 && !grid[r-1][c].visited) neighbors.push({ r: r-1, c: c, wall: 'top' });
-        if (r < rows-1 && !grid[r+1][c].visited) neighbors.push({ r: r+1, c: c, wall: 'bottom' });
-        if (c > 0 && !grid[r][c-1].visited) neighbors.push({ r: r, c: c-1, wall: 'left' });
-        if (c < cols-1 && !grid[r][c+1].visited) neighbors.push({ r: r, c: c+1, wall: 'right' });
-
-        if (neighbors.length > 0) {
-            // Pick a random neighbor
-            let next = neighbors[Math.floor(Math.random() * neighbors.length)];
-            // Remove wall between current and next
-            if (next.wall === 'top')    { grid[r][c].top = false; grid[next.r][next.c].bottom = false; }
-            if (next.wall === 'bottom') { grid[r][c].bottom = false; grid[next.r][next.c].top = false; }
-            if (next.wall === 'left')   { grid[r][c].left = false; grid[next.r][next.c].right = false; }
-            if (next.wall === 'right')  { grid[r][c].right = false; grid[next.r][next.c].left = false; }
-            grid[next.r][next.c].visited = true;
-            stack.push({ r: next.r, c: next.c });
-        } else {
-            stack.pop(); // backtrack
-        }
-    }
-
-    return grid;
-}
-
-// Find dead-end cells (cells with only 1 opening) and pick some as safe spots
-function findSafeSpots(grid, rows, cols, count) {
-    let deadEnds = [];
-    for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-            // Skip start and end cells
-            if (r === 0 && c === 0) continue;
-            if (r === rows - 1 && c === cols - 1) continue;
-
-            // Count how many walls are open (no wall = an opening)
-            let openings = 0;
-            if (!grid[r][c].top) openings++;
-            if (!grid[r][c].bottom) openings++;
-            if (!grid[r][c].left) openings++;
-            if (!grid[r][c].right) openings++;
-
-            // A dead-end has exactly 1 opening (only one way in/out)
-            if (openings === 1) {
-                deadEnds.push({ row: r, col: c });
-            }
-        }
-    }
-
-    // Shuffle and pick the requested number
-    for (let i = deadEnds.length - 1; i > 0; i--) {
-        let j = Math.floor(Math.random() * (i + 1));
-        [deadEnds[i], deadEnds[j]] = [deadEnds[j], deadEnds[i]];
-    }
-
-    return deadEnds.slice(0, Math.min(count, deadEnds.length));
-}
-
-// BFS pathfinding — enemy uses this to find the shortest path to the player
-function bfsPath(grid, startR, startC, endR, endC, rows, cols) {
-    let visited = [];
-    for (let r = 0; r < rows; r++) {
-        visited[r] = [];
-        for (let c = 0; c < cols; c++) visited[r][c] = false;
-    }
-
-    let queue = [{ r: startR, c: startC, path: [] }];
-    visited[startR][startC] = true;
-
-    while (queue.length > 0) {
-        let cur = queue.shift();
-        if (cur.r === endR && cur.c === endC) return cur.path;
-
-        let cell = grid[cur.r][cur.c];
-        // Check each direction
-        let moves = [
-            { dr: -1, dc: 0, wall: 'top' },
-            { dr: 1, dc: 0, wall: 'bottom' },
-            { dr: 0, dc: -1, wall: 'left' },
-            { dr: 0, dc: 1, wall: 'right' },
-        ];
-        for (let m of moves) {
-            let nr = cur.r + m.dr, nc = cur.c + m.dc;
-            if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
-            if (visited[nr][nc]) continue;
-            if (cell[m.wall]) continue; // wall blocks movement
-
-            // Enemy can't enter start, end, or safe spots
-            if ((nr === mazeStart.row && nc === mazeStart.col) ||
-                (nr === mazeEnd.row && nc === mazeEnd.col)) continue;
-            if (mazeSafeSpots.some(s => s.row === nr && s.col === nc)) continue;
-
-            visited[nr][nc] = true;
-            queue.push({ r: nr, c: nc, path: [...cur.path, { r: nr, c: nc }] });
-        }
-    }
-    return []; // no path found
-}
-
 // ============ GAME RESET FUNCTIONS ============
 function resetReflexGame() {
     score = 0;
@@ -807,58 +715,16 @@ function resetReflexGame() {
     holdTimerRight = 0;
     ultraPunchDir = null;
     ultraPunchTimer = 0;
+    mouseHoldTimer = 0;
+    mouseDown = false;
+    mouseJustPressed = false;
+    mouseDir = 'right';
+    selectedAbility = 0;
+    middleClicked = false;
     abilityCooldowns = [0, 0, 0];
     abilityActiveTimer = 0;
     activeAbilityIndex = -1;
     playerFacing = 'right';
-}
-
-function setupMazeLevel(level) {
-    // Each level the maze gets bigger and the enemy gets faster
-    let sizes = [7, 9, 11, 13, 15];
-    let speeds = [25, 20, 16, 13, 10]; // frames between enemy moves (lower = faster)
-
-    let idx = Math.min(level - 1, sizes.length - 1);
-    mazeRows = sizes[idx];
-    mazeCols = sizes[idx];
-    mazeEnemyMoveInterval = speeds[idx];
-
-    // Calculate cell size to fit the screen (leave room for HUD)
-    let available = GAME_W - 16; // 8px padding on each side
-    mazeCellSize = Math.floor(available / mazeCols);
-    mazeOffsetX = Math.floor((GAME_W - mazeCols * mazeCellSize) / 2);
-    mazeOffsetY = Math.floor((GAME_H - mazeRows * mazeCellSize) / 2) + 4;
-
-    // Generate the maze
-    mazeGrid = generateMaze(mazeRows, mazeCols);
-
-    // Start = top-left, End = bottom-right
-    mazeStart = { row: 0, col: 0 };
-    mazeEnd = { row: mazeRows - 1, col: mazeCols - 1 };
-
-    // Find dead-end hideouts as safe spots — more in harder levels
-    let safeCount = [1, 2, 3, 4, 5]; // level 1 gets 1, level 5 gets 5
-    mazeSafeSpots = findSafeSpots(mazeGrid, mazeRows, mazeCols, safeCount[idx]);
-
-    // Place player at start
-    mazePlayer = { row: 0, col: 0 };
-
-    // Place enemy far from start — bottom-left corner area
-    mazeEnemy = { row: mazeRows - 1, col: 0 };
-
-    mazeEnemyMoveTimer = 0;
-    mazePlayerMoveTimer = 0;
-    mazeLevelTime = 0;
-    particles = [];
-    shakeTimer = 0;
-    flashTimer = 0;
-}
-
-function resetMazeGame() {
-    mazeLevel = 1;
-    mazeTotalTime = 0;
-    frameCount = 0;
-    setupMazeLevel(1);
 }
 
 // ============ REFLEX MODE UPDATE ============
@@ -894,7 +760,32 @@ function updateReflex() {
         playerActionTimer = 999;
     }
 
-    // --- SIDE KICKS ---
+    // --- SIDE KICK (Mouse click) ---
+    if (mouseJustPressed) {
+        mouseJustPressed = false;
+        let dir = getMouseDir();
+        playerFacing = dir;
+        playerAction = 'kick_' + dir;
+        playerActionTimer = 10;
+        let hit = false;
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            const e = enemies[i];
+            if (e.dir !== dir) continue;
+            const dist = Math.sqrt((e.x - CENTER_X) ** 2 + (e.y - CENTER_Y) ** 2);
+            if (dist < 55) {
+                spawnParticles(e.x, e.y, getElementPrimary(), 12);
+                enemies.splice(i, 1);
+                hit = true;
+                comboCount++;
+                comboTimer = 60;
+                score += 10 * comboCount;
+                break;
+            }
+        }
+        if (!hit) comboCount = 0;
+    }
+
+    // --- SIDE KICKS (Keyboard) ---
     for (let kickDir of ['ArrowLeft', 'ArrowRight']) {
         if (consumeJustPressed(kickDir)) {
             let dir = kickDir === 'ArrowLeft' ? 'left' : 'right';
@@ -920,7 +811,35 @@ function updateReflex() {
         }
     }
 
-    // --- ULTRA PUNCH (hold to charge) ---
+    // --- ULTRA PUNCH (Mouse hold to charge) ---
+    if (mouseDown) {
+        mouseHoldTimer++;
+        if (mouseHoldTimer === ULTRA_CHARGE) {
+            let dir = getMouseDir();
+            ultraPunchDir = dir;
+            ultraPunchTimer = 15;
+            playerAction = 'ultra_' + dir;
+            playerActionTimer = 15;
+            playerFacing = dir;
+            shakeTimer = 10;
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                const e = enemies[i];
+                if (e.dir !== dir) continue;
+                const dist = Math.sqrt((e.x - CENTER_X) ** 2 + (e.y - CENTER_Y) ** 2);
+                if (dist < 90) {
+                    spawnParticles(e.x, e.y, getElementPrimary(), 16);
+                    enemies.splice(i, 1);
+                    comboCount++;
+                    comboTimer = 60;
+                    score += 25 * comboCount;
+                }
+            }
+        }
+    } else {
+        mouseHoldTimer = 0;
+    }
+
+    // --- ULTRA PUNCH (Keyboard hold to charge) ---
     if (keys['ArrowLeft']) {
         holdTimerLeft++;
         if (holdTimerLeft === ULTRA_CHARGE) {
@@ -991,6 +910,20 @@ function updateReflex() {
         if (selectedElement === 0) executeFireAbility(a);
         else if (selectedElement === 1) executeIceAbility(a);
         else if (selectedElement === 2) executeLightningAbility(a);
+    }
+
+    // --- MIDDLE CLICK: fire selected ability ---
+    if (middleClicked) {
+        middleClicked = false;
+        let a = selectedAbility;
+        if (a + 1 <= ulvl && abilityCooldowns[a] <= 0) {
+            abilityCooldowns[a] = ELEMENTS[selectedElement].abilities[a].cooldown;
+            activeAbilityIndex = a;
+            abilityActiveTimer = 20;
+            if (selectedElement === 0) executeFireAbility(a);
+            else if (selectedElement === 1) executeIceAbility(a);
+            else if (selectedElement === 2) executeLightningAbility(a);
+        }
     }
 
     // --- UPDATE PROJECTILES ---
@@ -1076,7 +1009,6 @@ function updateReflex() {
         if (dist < 10) {
             enemies.splice(i, 1);
             lives--;
-            shakeTimer = 15;
             flashTimer = 10;
             spawnParticles(CENTER_X, CENTER_Y, COLORS.danger, 8);
             if (lives <= 0) {
@@ -1106,105 +1038,116 @@ function updateReflex() {
     updateParticles();
 }
 
-// ============ MAZE MODE UPDATE ============
-function updateMaze() {
-    frameCount++;
-    mazeLevelTime++;
-
-    if (shakeTimer > 0) shakeTimer--;
-    if (flashTimer > 0) flashTimer--;
-
-    // Player movement — one cell at a time when pressing arrow keys
-    mazePlayerMoveTimer--;
-    let moved = false;
-    let cell = mazeGrid[mazePlayer.row][mazePlayer.col];
-
-    if (consumeJustPressed('ArrowUp') && !cell.top && mazePlayer.row > 0) {
-        mazePlayer.row--; moved = true;
-    } else if (consumeJustPressed('ArrowDown') && !cell.bottom && mazePlayer.row < mazeRows - 1) {
-        mazePlayer.row++; moved = true;
-    } else if (consumeJustPressed('ArrowLeft') && !cell.left && mazePlayer.col > 0) {
-        mazePlayer.col--; moved = true;
-    } else if (consumeJustPressed('ArrowRight') && !cell.right && mazePlayer.col < mazeCols - 1) {
-        mazePlayer.col++; moved = true;
-    }
-
-    // Also allow holding keys for continuous movement
-    if (!moved && mazePlayerMoveTimer <= 0) {
-        cell = mazeGrid[mazePlayer.row][mazePlayer.col];
-        if (keys['ArrowUp'] && !cell.top && mazePlayer.row > 0) {
-            mazePlayer.row--; moved = true;
-        } else if (keys['ArrowDown'] && !cell.bottom && mazePlayer.row < mazeRows - 1) {
-            mazePlayer.row++; moved = true;
-        } else if (keys['ArrowLeft'] && !cell.left && mazePlayer.col > 0) {
-            mazePlayer.col--; moved = true;
-        } else if (keys['ArrowRight'] && !cell.right && mazePlayer.col < mazeCols - 1) {
-            mazePlayer.col++; moved = true;
+// ============ TUTORIAL MODE ============
+function updateTutorial() {
+    tutorialTimer++;
+    if (tutorialFeedback > 0) {
+        tutorialFeedback--;
+        if (tutorialFeedback === 0) {
+            // Advance to next step
+            tutorialStep++;
+            tutorialTimer = 0;
+            enemies = [];
+            if (tutorialStep >= TUTORIAL_STEPS.length) {
+                tutorialFreePlay = true;
+            }
         }
-    }
-
-    if (moved) mazePlayerMoveTimer = 8; // small delay so you don't zoom through
-
-    // If player enters a safe spot, teleport enemy back to its spawn!
-    if (moved && mazeSafeSpots.some(s => s.row === mazePlayer.row && s.col === mazePlayer.col)) {
-        // Particles where enemy was (poof!)
-        let oldEX = mazeOffsetX + mazeEnemy.col * mazeCellSize + mazeCellSize / 2;
-        let oldEY = mazeOffsetY + mazeEnemy.row * mazeCellSize + mazeCellSize / 2;
-        spawnParticles(oldEX, oldEY, COLORS.mazeEnemy, 10);
-
-        // Send enemy back to bottom-left corner
-        mazeEnemy.row = mazeRows - 1;
-        mazeEnemy.col = 0;
-
-        // Particles where enemy reappears
-        let newEX = mazeOffsetX + mazeEnemy.col * mazeCellSize + mazeCellSize / 2;
-        let newEY = mazeOffsetY + mazeEnemy.row * mazeCellSize + mazeCellSize / 2;
-        spawnParticles(newEX, newEY, COLORS.mazeEnemy, 10);
-    }
-
-    // Check if player reached the end!
-    if (mazePlayer.row === mazeEnd.row && mazePlayer.col === mazeEnd.col) {
-        mazeTotalTime += mazeLevelTime;
-        spawnParticles(
-            mazeOffsetX + mazeEnd.col * mazeCellSize + mazeCellSize / 2,
-            mazeOffsetY + mazeEnd.row * mazeCellSize + mazeCellSize / 2,
-            COLORS.mazeEnd, 15
-        );
-        if (mazeLevel >= maxMazeLevel) {
-            state = 'maze_victory';
-        } else {
-            state = 'maze_levelcomplete';
+        // Still run physics/particles during feedback
+        if (shakeTimer > 0) shakeTimer--;
+        if (flashTimer > 0) flashTimer--;
+        updateParticles();
+        // Gravity
+        if (!playerGrounded) {
+            playerVelY += GRAVITY;
+            playerYOffset += playerVelY;
+            if (playerYOffset >= 0) {
+                playerYOffset = 0; playerVelY = 0; playerGrounded = true;
+                dropKicking = false;
+            }
         }
         return;
     }
 
-    // Enemy movement — uses BFS to chase the player
-    mazeEnemyMoveTimer++;
-    if (mazeEnemyMoveTimer >= mazeEnemyMoveInterval) {
-        mazeEnemyMoveTimer = 0;
-        let path = bfsPath(mazeGrid, mazeEnemy.row, mazeEnemy.col, mazePlayer.row, mazePlayer.col, mazeRows, mazeCols);
-        if (path.length > 0) {
-            mazeEnemy.row = path[0].r;
-            mazeEnemy.col = path[0].c;
-        }
+    // ESC exits tutorial
+    if (consumeJustPressed('Escape')) {
+        state = 'menu';
+        return;
     }
 
-    // Check if enemy caught the player!
-    if (mazeEnemy.row === mazePlayer.row && mazeEnemy.col === mazePlayer.col) {
-        // Not in safe zones (start, end, or purple hideouts)
-        let inSafe = (mazePlayer.row === mazeStart.row && mazePlayer.col === mazeStart.col) ||
-                     (mazePlayer.row === mazeEnd.row && mazePlayer.col === mazeEnd.col) ||
-                     mazeSafeSpots.some(s => s.row === mazePlayer.row && s.col === mazePlayer.col);
-        if (!inSafe) {
-            state = 'maze_gameover';
-            shakeTimer = 20;
-            let px = mazeOffsetX + mazePlayer.col * mazeCellSize + mazeCellSize / 2;
-            let py = mazeOffsetY + mazePlayer.row * mazeCellSize + mazeCellSize / 2;
-            spawnParticles(px, py, COLORS.danger, 15);
-        }
+    // Keep player alive
+    lives = 99;
+
+    // Save enemy count before updateReflex processes kills
+    let enemiesBefore = enemies.length;
+    let wasGrounded = playerGrounded;
+    let hadUltra = ultraPunchTimer;
+    let hadAbility = abilityActiveTimer;
+    let wasDropKicking = dropKicking;
+
+    // Run core game logic
+    state = 'playing'; // temporarily so updateReflex works
+    updateReflex();
+    state = 'tutorial'; // restore
+
+    // Keep lives high
+    lives = 99;
+
+    // Override normal spawn logic — clear the spawn timer
+    if (!tutorialFreePlay) {
+        spawnTimer = 0;
     }
 
-    updateParticles();
+    // Free play mode: slow spawning
+    if (tutorialFreePlay) {
+        spawnInterval = 120;
+        enemySpeed = 0.3;
+        return;
+    }
+
+    // Check step completion
+    let completed = false;
+    switch (tutorialStep) {
+        case 0: // Left kick — enemy from left killed
+            if (enemies.length === 0 && enemiesBefore > 0) completed = true;
+            if (enemies.length === 0 && tutorialTimer > 60) {
+                enemies.push({ x: 10, y: CENTER_Y, dir: 'left', color: COLORS.enemyLeft, speed: 0.3, slowTimer: 0, stunTimer: 0 });
+            }
+            break;
+        case 1: // Right kick — enemy from right killed
+            if (enemies.length === 0 && enemiesBefore > 0) completed = true;
+            if (enemies.length === 0 && tutorialTimer > 60) {
+                enemies.push({ x: GAME_W - 10, y: CENTER_Y, dir: 'right', color: COLORS.enemyRight, speed: 0.3, slowTimer: 0, stunTimer: 0 });
+            }
+            break;
+        case 2: // Ultra punch
+            if (ultraPunchTimer > 0 && hadUltra === 0) completed = true;
+            if (enemies.length === 0 && tutorialTimer > 60) {
+                for (let i = 0; i < 3; i++) {
+                    enemies.push({ x: 10 + i * 8, y: CENTER_Y + (i - 1) * 8, dir: 'left', color: COLORS.enemyLeft, speed: 0.15, slowTimer: 0, stunTimer: 0 });
+                }
+            }
+            break;
+        case 3: // Jump
+            if (!playerGrounded && wasGrounded) completed = true;
+            break;
+        case 4: // Drop kick
+            if (enemies.length === 0 && enemiesBefore > 0 && wasDropKicking) completed = true;
+            if (!completed && enemies.length === 0 && tutorialTimer > 60) {
+                enemies.push({ x: CENTER_X + 15, y: CENTER_Y, dir: 'right', color: COLORS.enemyRight, speed: 0.05, slowTimer: 0, stunTimer: 0 });
+                enemies.push({ x: CENTER_X - 15, y: CENTER_Y, dir: 'left', color: COLORS.enemyLeft, speed: 0.05, slowTimer: 0, stunTimer: 0 });
+            }
+            break;
+        case 5: // Ability
+            if (abilityActiveTimer > 0 && hadAbility === 0) completed = true;
+            // Ensure abilities are available
+            abilityCooldowns = [0, 0, 0];
+            break;
+    }
+
+    if (completed) {
+        tutorialFeedback = 60;
+        spawnParticles(CENTER_X, CENTER_Y - 20, COLORS.score, 15);
+    }
 }
 
 function updateParticles() {
@@ -1222,24 +1165,22 @@ function update() {
     frameCount++;
 
     if (state === 'menu') {
-        // Mode selection with left/right
-        if (consumeJustPressed('ArrowLeft')) menuSelection = 0;
-        if (consumeJustPressed('ArrowRight')) menuSelection = 1;
-
-        if (consumeJustPressed('Space') || consumeJustPressed('Enter')) {
-            if (menuSelection === 0) {
-                gameMode = 'reflex';
-                elementSelectCursor = selectedElement;
-                state = 'element_select';
-            } else {
-                gameMode = 'maze';
-                state = 'maze_playing';
-                resetMazeGame();
-            }
+        if (consumeJustPressed('Space') || consumeJustPressed('Enter') || menuClicked) {
+            menuClicked = false;
+            elementSelectCursor = selectedElement;
+            state = 'element_select';
         }
-        // Clear remaining arrow presses
-        consumeJustPressed('ArrowUp');
-        consumeJustPressed('ArrowDown');
+        if (consumeJustPressed('KeyT')) {
+            state = 'tutorial';
+            selectedElement = 0;
+            resetReflexGame();
+            tutorialStep = 0;
+            tutorialTimer = 0;
+            tutorialFeedback = 0;
+            tutorialFreePlay = false;
+            lives = 99;
+            enemies = [];
+        }
         return;
     }
 
@@ -1251,6 +1192,27 @@ function update() {
         if (consumeJustPressed('ArrowDown')) {
             elementSelectCursor++;
             if (elementSelectCursor > 2) elementSelectCursor = 0;
+        }
+        // Mouse click on element boxes (yBase = 42 + i*68, height 62)
+        if (menuClicked) {
+            menuClicked = false;
+            let my = mouseCanvasY;
+            for (let i = 0; i < 3; i++) {
+                let yBase = 42 + i * 68;
+                if (my >= yBase && my < yBase + 62) {
+                    if (elementSelectCursor === i) {
+                        // Already selected — confirm and start
+                        selectedElement = elementSelectCursor;
+                        localStorage.setItem('reflexElement', selectedElement);
+                        state = 'playing';
+                        resetReflexGame();
+                    } else {
+                        // Select this element
+                        elementSelectCursor = i;
+                    }
+                    break;
+                }
+            }
         }
         if (consumeJustPressed('Space') || consumeJustPressed('Enter')) {
             selectedElement = elementSelectCursor;
@@ -1271,38 +1233,20 @@ function update() {
         return;
     }
 
+    if (state === 'tutorial') {
+        updateTutorial();
+        return;
+    }
+
     if (state === 'gameover') {
-        if (consumeJustPressed('Space') || consumeJustPressed('Enter')) state = 'menu';
-        updateParticles();
-        return;
-    }
-
-    if (state === 'maze_playing') {
-        updateMaze();
-        return;
-    }
-
-    if (state === 'maze_levelcomplete') {
-        if (consumeJustPressed('Space') || consumeJustPressed('Enter')) {
-            mazeLevel++;
-            setupMazeLevel(mazeLevel);
-            state = 'maze_playing';
+        if (consumeJustPressed('Space') || consumeJustPressed('Enter') || menuClicked) {
+            menuClicked = false;
+            state = 'menu';
         }
         updateParticles();
         return;
     }
 
-    if (state === 'maze_victory') {
-        if (consumeJustPressed('Space') || consumeJustPressed('Enter')) state = 'menu';
-        updateParticles();
-        return;
-    }
-
-    if (state === 'maze_gameover') {
-        if (consumeJustPressed('Space') || consumeJustPressed('Enter')) state = 'menu';
-        updateParticles();
-        return;
-    }
 }
 
 // ============ DRAWING ============
@@ -1331,23 +1275,16 @@ function draw() {
         drawElementSelect();
     } else if (state === 'playing') {
         drawReflexGame();
+    } else if (state === 'tutorial') {
+        drawReflexGame();
+        drawTutorialOverlay();
     } else if (state === 'gameover') {
         drawReflexGame();
         drawReflexGameOver();
-    } else if (state === 'maze_playing') {
-        drawMazeGame();
-    } else if (state === 'maze_levelcomplete') {
-        drawMazeGame();
-        drawMazeLevelComplete();
-    } else if (state === 'maze_victory') {
-        drawMazeGame();
-        drawMazeVictory();
-    } else if (state === 'maze_gameover') {
-        drawMazeGame();
-        drawMazeGameOver();
     }
 
     drawParticles();
+    drawCrosshair();
     ctx.restore();
 }
 
@@ -1464,7 +1401,7 @@ function drawReflexGame() {
     }
 
     // --- CHARGE GLOW (while holding left/right) ---
-    let chargeAmount = Math.max(holdTimerLeft, holdTimerRight);
+    let chargeAmount = Math.max(holdTimerLeft, holdTimerRight, mouseHoldTimer);
     if (chargeAmount > 5 && chargeAmount < ULTRA_CHARGE) {
         let chargeRatio = (chargeAmount - 5) / (ULTRA_CHARGE - 5);
         let glowAlpha = chargeRatio * 0.4;
@@ -1531,31 +1468,74 @@ function drawReflexGame() {
         ctx.fill();
     }
 
-    // --- CROSSHAIR ---
-    drawCrosshair();
-
     drawReflexHUD();
 }
 
 function drawCrosshair() {
     if (!mouseOnCanvas) return;
-    if (state !== 'playing') return;
-    let cx = mouseCanvasX;
-    let cy = mouseCanvasY;
+    let cx = Math.round(mouseCanvasX);
+    let cy = Math.round(mouseCanvasY);
     let color = getElementPrimary();
-    let alpha = 0.5 + Math.sin(frameCount * 0.15) * 0.15;
-    ctx.fillStyle = hexToRgba(color, alpha);
-    // Crosshair arms
-    ctx.fillRect(cx - 4, cy, 3, 1);
-    ctx.fillRect(cx + 2, cy, 3, 1);
-    ctx.fillRect(cx, cy - 4, 1, 3);
-    ctx.fillRect(cx, cy + 2, 1, 3);
-    // Corner dots
-    ctx.fillStyle = hexToRgba(color, alpha * 0.5);
-    ctx.fillRect(cx - 3, cy - 3, 1, 1);
-    ctx.fillRect(cx + 3, cy - 3, 1, 1);
-    ctx.fillRect(cx - 3, cy + 3, 1, 1);
-    ctx.fillRect(cx + 3, cy + 3, 1, 1);
+    let accent = getElementAccent();
+    let outline = '#000';
+    let skin = '#e8b87e';
+    let skinShade = '#c4956a';
+    let facing = mouseDir; // left-click = left fist, right-click = right fist
+    let punch = mouseDown ? 1 : 0; // slight offset when clicking
+
+    // Pixel art fist (7x7, drawn from top-left)
+    // Fist faces the direction of mouseDir
+    if (facing === 'right') {
+        let ox = cx - 3 + punch;
+        let oy = cy - 4;
+        // Wrist
+        ctx.fillStyle = outline;
+        ctx.fillRect(ox - 1, oy + 3, 3, 3);
+        ctx.fillStyle = skinShade;
+        ctx.fillRect(ox, oy + 4, 1, 1);
+        // Knuckles (main fist block)
+        ctx.fillStyle = outline;
+        ctx.fillRect(ox + 1, oy, 6, 7);
+        ctx.fillStyle = skin;
+        ctx.fillRect(ox + 2, oy + 1, 4, 5);
+        // Finger lines
+        ctx.fillStyle = skinShade;
+        ctx.fillRect(ox + 2, oy + 2, 4, 1);
+        ctx.fillRect(ox + 2, oy + 4, 4, 1);
+        // Thumb (top)
+        ctx.fillStyle = outline;
+        ctx.fillRect(ox + 1, oy - 1, 3, 2);
+        ctx.fillStyle = skin;
+        ctx.fillRect(ox + 2, oy - 1, 1, 1);
+        // Element glow on knuckles
+        ctx.fillStyle = hexToRgba(color, 0.5 + Math.sin(frameCount * 0.15) * 0.2);
+        ctx.fillRect(ox + 5, oy + 1, 1, 5);
+    } else {
+        let ox = cx - 4 - punch;
+        let oy = cy - 4;
+        // Wrist
+        ctx.fillStyle = outline;
+        ctx.fillRect(ox + 5, oy + 3, 3, 3);
+        ctx.fillStyle = skinShade;
+        ctx.fillRect(ox + 6, oy + 4, 1, 1);
+        // Knuckles (main fist block)
+        ctx.fillStyle = outline;
+        ctx.fillRect(ox, oy, 6, 7);
+        ctx.fillStyle = skin;
+        ctx.fillRect(ox + 1, oy + 1, 4, 5);
+        // Finger lines
+        ctx.fillStyle = skinShade;
+        ctx.fillRect(ox + 1, oy + 2, 4, 1);
+        ctx.fillRect(ox + 1, oy + 4, 4, 1);
+        // Thumb (top)
+        ctx.fillStyle = outline;
+        ctx.fillRect(ox + 3, oy - 1, 3, 2);
+        ctx.fillStyle = skin;
+        ctx.fillRect(ox + 4, oy - 1, 1, 1);
+        // Element glow on knuckles
+        ctx.fillStyle = hexToRgba(color, 0.5 + Math.sin(frameCount * 0.15) * 0.2);
+        ctx.fillRect(ox + 1, oy + 1, 1, 5);
+    }
 }
 
 function drawArrowIndicator(x, y, dir) {
@@ -1621,7 +1601,7 @@ function drawReflexHUD() {
     }
 
     // Charge bar indicator
-    let chargeDir = holdTimerLeft > holdTimerRight ? holdTimerLeft : holdTimerRight;
+    let chargeDir = Math.max(holdTimerLeft, holdTimerRight, mouseHoldTimer);
     if (chargeDir > 5 && chargeDir < ULTRA_CHARGE) {
         let ratio = (chargeDir - 5) / (ULTRA_CHARGE - 5);
         let barW = 40;
@@ -1703,7 +1683,72 @@ function drawAbilityHUD() {
             ctx.font = '4px monospace';
             ctx.fillText(elem.abilities[a].name.split(' ')[0], bx + btnW / 2, by + 14);
         }
+
+        // Selection indicator for scroll-selected ability
+        if (a === selectedAbility) {
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(bx - 1, by - 1, btnW + 2, btnH + 2);
+            // Small arrow above selected button
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(bx + btnW / 2 - 1, by - 4, 3, 2);
+            ctx.fillRect(bx + btnW / 2, by - 5, 1, 1);
+        }
     }
+}
+
+function drawTutorialOverlay() {
+    ctx.textAlign = 'center';
+
+    if (tutorialFreePlay) {
+        // Free practice banner
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.fillRect(0, 0, GAME_W, 22);
+        ctx.fillStyle = '#2a9d8f';
+        ctx.font = 'bold 7px monospace';
+        ctx.fillText('PRACTICE MODE', CENTER_X, 9);
+        ctx.fillStyle = '#aaa';
+        ctx.font = '5px monospace';
+        ctx.fillText('INFINITE LIVES - ESC TO EXIT', CENTER_X, 18);
+        return;
+    }
+
+    // Step instruction banner
+    ctx.fillStyle = 'rgba(0,0,0,0.7)';
+    ctx.fillRect(0, 0, GAME_W, 32);
+
+    // Step counter
+    ctx.fillStyle = '#666';
+    ctx.font = '5px monospace';
+    ctx.fillText('STEP ' + (tutorialStep + 1) + '/' + TUTORIAL_STEPS.length, CENTER_X, 7);
+
+    if (tutorialStep < TUTORIAL_STEPS.length) {
+        let step = TUTORIAL_STEPS[tutorialStep];
+
+        // Main instruction
+        ctx.fillStyle = COLORS.score;
+        ctx.font = 'bold 7px monospace';
+        ctx.fillText(step.text, CENTER_X, 17);
+
+        // Hint
+        ctx.fillStyle = '#aaa';
+        ctx.font = '5px monospace';
+        ctx.fillText(step.hint, CENTER_X, 27);
+    }
+
+    // "NICE!" feedback
+    if (tutorialFeedback > 0) {
+        let scale = 1 + (60 - tutorialFeedback) * 0.02;
+        let alpha = tutorialFeedback / 60;
+        ctx.fillStyle = hexToRgba(COLORS.score, alpha);
+        ctx.font = 'bold ' + Math.round(14 * scale) + 'px monospace';
+        ctx.fillText('NICE!', CENTER_X, CENTER_Y - 30);
+    }
+
+    // ESC hint at bottom
+    ctx.fillStyle = '#555';
+    ctx.font = '5px monospace';
+    ctx.fillText('ESC: EXIT TUTORIAL', CENTER_X, GAME_H - 4);
 }
 
 function drawReflexGameOver() {
@@ -1765,161 +1810,6 @@ function drawReflexGameOver() {
 }
 
 // ============ MAZE MODE DRAWING ============
-function drawMazeGame() {
-    // Draw each cell
-    for (let r = 0; r < mazeRows; r++) {
-        for (let c = 0; c < mazeCols; c++) {
-            let x = mazeOffsetX + c * mazeCellSize;
-            let y = mazeOffsetY + r * mazeCellSize;
-            let cell = mazeGrid[r][c];
-
-            // Cell floor
-            let isStart = (r === mazeStart.row && c === mazeStart.col);
-            let isEnd = (r === mazeEnd.row && c === mazeEnd.col);
-            let isSafe = mazeSafeSpots.some(s => s.row === r && s.col === c);
-
-            if (isStart) {
-                ctx.fillStyle = COLORS.mazeStart;
-            } else if (isEnd) {
-                // Blink the end goal
-                ctx.fillStyle = frameCount % 40 < 30 ? COLORS.mazeEnd : '#c9a227';
-            } else if (isSafe) {
-                // Safe spot — gently pulses purple
-                ctx.fillStyle = frameCount % 50 < 35 ? COLORS.mazeSafe : '#5a0891';
-            } else {
-                ctx.fillStyle = COLORS.mazePath;
-            }
-            ctx.fillRect(x, y, mazeCellSize, mazeCellSize);
-
-            // Draw walls
-            ctx.fillStyle = COLORS.mazeWall;
-            let w = Math.max(1, Math.floor(mazeCellSize / 8)); // wall thickness
-            if (cell.top)    ctx.fillRect(x, y, mazeCellSize, w);
-            if (cell.bottom) ctx.fillRect(x, y + mazeCellSize - w, mazeCellSize, w);
-            if (cell.left)   ctx.fillRect(x, y, w, mazeCellSize);
-            if (cell.right)  ctx.fillRect(x + mazeCellSize - w, y, w, mazeCellSize);
-        }
-    }
-
-    // Draw labels on start and end
-    ctx.font = Math.max(5, Math.floor(mazeCellSize * 0.35)) + 'px monospace';
-    ctx.textAlign = 'center';
-
-    let sx = mazeOffsetX + mazeStart.col * mazeCellSize + mazeCellSize / 2;
-    let sy = mazeOffsetY + mazeStart.row * mazeCellSize + mazeCellSize / 2 - 2;
-    ctx.fillStyle = '#fff';
-    ctx.fillText('S', sx, sy);
-
-    let ex = mazeOffsetX + mazeEnd.col * mazeCellSize + mazeCellSize / 2;
-    let ey = mazeOffsetY + mazeEnd.row * mazeCellSize + mazeCellSize / 2 - 2;
-    ctx.fillText('E', ex, ey);
-
-    // Draw enemy
-    let enemyPx = mazeOffsetX + mazeEnemy.col * mazeCellSize + mazeCellSize / 2;
-    let enemyPy = mazeOffsetY + mazeEnemy.row * mazeCellSize + mazeCellSize / 2;
-    drawMazeCharacter(enemyPx, enemyPy, mazeCellSize, COLORS.mazeEnemy);
-
-    // Draw player
-    let playerPx = mazeOffsetX + mazePlayer.col * mazeCellSize + mazeCellSize / 2;
-    let playerPy = mazeOffsetY + mazePlayer.row * mazeCellSize + mazeCellSize / 2;
-    drawMazeCharacter(playerPx, playerPy, mazeCellSize, COLORS.player);
-
-    // HUD
-    ctx.fillStyle = COLORS.score;
-    ctx.font = '8px monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText('LEVEL ' + mazeLevel + '/' + maxMazeLevel, 5, 10);
-
-    ctx.fillStyle = COLORS.text;
-    ctx.textAlign = 'right';
-    let secs = Math.floor(mazeLevelTime / 60);
-    ctx.fillText('TIME: ' + secs + 's', GAME_W - 5, 10);
-
-    // Safe zone hint
-    ctx.fillStyle = COLORS.mazeStart;
-    ctx.font = '6px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('GREEN/PURPLE/YELLOW = SAFE FROM ENEMY', CENTER_X, GAME_H - 4);
-}
-
-function drawMazeLevelComplete() {
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(0, 0, GAME_W, GAME_H);
-
-    ctx.fillStyle = COLORS.mazeEnd;
-    ctx.font = 'bold 12px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('LEVEL ' + mazeLevel + ' COMPLETE!', CENTER_X, CENTER_Y - 15);
-
-    let secs = (mazeLevelTime / 60).toFixed(1);
-    ctx.fillStyle = COLORS.text;
-    ctx.font = '8px monospace';
-    ctx.fillText('TIME: ' + secs + 's', CENTER_X, CENTER_Y + 5);
-
-    ctx.fillStyle = COLORS.enemyUp;
-    ctx.font = '7px monospace';
-    ctx.fillText('NEXT: BIGGER MAZE, FASTER ENEMY', CENTER_X, CENTER_Y + 22);
-
-    if (frameCount % 60 < 40) {
-        ctx.fillStyle = COLORS.score;
-        ctx.font = '8px monospace';
-        ctx.fillText('PRESS SPACE', CENTER_X, CENTER_Y + 42);
-    }
-}
-
-function drawMazeVictory() {
-    ctx.fillStyle = 'rgba(0,0,0,0.7)';
-    ctx.fillRect(0, 0, GAME_W, GAME_H);
-
-    ctx.fillStyle = COLORS.score;
-    ctx.font = 'bold 14px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('YOU WIN!', CENTER_X, CENTER_Y - 30);
-
-    ctx.fillStyle = COLORS.mazeEnd;
-    ctx.font = '10px monospace';
-    ctx.fillText('ALL ' + maxMazeLevel + ' MAZES CLEARED!', CENTER_X, CENTER_Y - 10);
-
-    let totalSecs = ((mazeTotalTime + mazeLevelTime) / 60).toFixed(1);
-    ctx.fillStyle = COLORS.text;
-    ctx.font = '8px monospace';
-    ctx.fillText('TOTAL TIME: ' + totalSecs + 's', CENTER_X, CENTER_Y + 10);
-
-    ctx.fillStyle = COLORS.enemyUp;
-    ctx.font = '7px monospace';
-    ctx.fillText('AMAZING REFLEXES!', CENTER_X, CENTER_Y + 28);
-
-    if (frameCount % 60 < 40) {
-        ctx.fillStyle = COLORS.score;
-        ctx.font = '8px monospace';
-        ctx.fillText('PRESS SPACE FOR MENU', CENTER_X, CENTER_Y + 48);
-    }
-}
-
-function drawMazeGameOver() {
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(0, 0, GAME_W, GAME_H);
-
-    ctx.fillStyle = COLORS.danger;
-    ctx.font = 'bold 14px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('CAUGHT!', CENTER_X, CENTER_Y - 15);
-
-    ctx.fillStyle = COLORS.text;
-    ctx.font = '8px monospace';
-    ctx.fillText('THE ENEMY GOT YOU!', CENTER_X, CENTER_Y + 5);
-
-    ctx.fillStyle = COLORS.score;
-    ctx.font = '8px monospace';
-    ctx.fillText('REACHED LEVEL ' + mazeLevel, CENTER_X, CENTER_Y + 22);
-
-    if (frameCount % 60 < 40) {
-        ctx.fillStyle = COLORS.text;
-        ctx.font = '7px monospace';
-        ctx.fillText('PRESS SPACE FOR MENU', CENTER_X, CENTER_Y + 42);
-    }
-}
-
 // ============ MENU ============
 function drawElementSelect() {
     ctx.fillStyle = COLORS.player;
@@ -2002,65 +1892,24 @@ function drawMenu() {
     ctx.fillText('REFLEX', CENTER_X, 40);
     ctx.fillText('FIGHTER', CENTER_X, 58);
 
-    // Mode selector
-    ctx.fillStyle = COLORS.text;
-    ctx.font = '8px monospace';
-    ctx.fillText('SELECT MODE:', CENTER_X, 85);
-
-    // Reflex button
-    let reflexColor = menuSelection === 0 ? COLORS.player : '#555';
-    ctx.fillStyle = reflexColor;
-    ctx.fillRect(CENTER_X - 70, 92, 60, 22);
-    ctx.fillStyle = menuSelection === 0 ? '#fff' : '#999';
+    // Player preview and controls
+    drawPlayer(CENTER_X, 110, 'idle');
+    ctx.fillStyle = COLORS.dojoBanner;
     ctx.font = 'bold 8px monospace';
-    ctx.fillText('REFLEX', CENTER_X - 40, 106);
+    ctx.fillText('DEFEND THE DOJO!', CENTER_X, 135);
 
-    // Maze button
-    let mazeColor = menuSelection === 1 ? COLORS.mazeStart : '#555';
-    ctx.fillStyle = mazeColor;
-    ctx.fillRect(CENTER_X + 10, 92, 60, 22);
-    ctx.fillStyle = menuSelection === 1 ? '#fff' : '#999';
-    ctx.fillText('MAZE', CENTER_X + 40, 106);
-
-    // Arrow hints for selection
-    ctx.fillStyle = COLORS.score;
-    ctx.font = '6px monospace';
-    ctx.fillText('<- LEFT / RIGHT ->', CENTER_X, 125);
-
-    // Description based on selection
     ctx.fillStyle = COLORS.text;
+    ctx.font = '6px monospace';
+    ctx.fillText('LCLICK: LEFT  RCLICK: RIGHT', CENTER_X, 152);
+    ctx.fillStyle = COLORS.score;
+    ctx.fillText('HOLD: ULTRA  DOWN(AIR): DROP', CENTER_X, 162);
+    ctx.fillStyle = ELEMENTS[selectedElement].accent;
+    ctx.fillText('Z/X/C: ELEMENT ABILITIES', CENTER_X, 172);
+
+    // Show current element
+    ctx.fillStyle = ELEMENTS[selectedElement].primary;
     ctx.font = '7px monospace';
-    if (menuSelection === 0) {
-        drawPlayer(CENTER_X, 148, 'idle');
-        ctx.fillStyle = COLORS.dojoBanner;
-        ctx.font = 'bold 8px monospace';
-        ctx.fillText('DEFEND THE DOJO!', CENTER_X, 170);
-
-        ctx.fillStyle = COLORS.text;
-        ctx.font = '6px monospace';
-        ctx.fillText('LEFT/RIGHT: KICK  UP: JUMP', CENTER_X, 184);
-        ctx.fillStyle = COLORS.score;
-        ctx.fillText('HOLD: ULTRA  DOWN(AIR): DROP', CENTER_X, 194);
-        ctx.fillStyle = ELEMENTS[selectedElement].accent;
-        ctx.fillText('Z/X/C: ELEMENT ABILITIES', CENTER_X, 204);
-
-        // Show current element
-        ctx.fillStyle = ELEMENTS[selectedElement].primary;
-        ctx.font = '7px monospace';
-        ctx.fillText(ELEMENTS[selectedElement].kanji + ' ' + ELEMENTS[selectedElement].name + ' ELEMENT', CENTER_X, 218);
-    } else {
-        ctx.fillStyle = COLORS.mazeStart;
-        ctx.font = '7px monospace';
-        ctx.fillText('ESCAPE THROUGH 5 MAZES!', CENTER_X, 148);
-        ctx.fillStyle = COLORS.text;
-        ctx.fillText('AN ENEMY CHASES YOU', CENTER_X, 162);
-        ctx.fillText('HIDE IN SAFE SPOTS (PURPLE)', CENTER_X, 174);
-        ctx.fillStyle = COLORS.mazeEnemy;
-        ctx.fillText('EACH LEVEL: BIGGER + FASTER!', CENTER_X, 190);
-
-        ctx.fillStyle = COLORS.text;
-        ctx.fillText('USE ARROW KEYS TO MOVE', CENTER_X, 210);
-    }
+    ctx.fillText(ELEMENTS[selectedElement].kanji + ' ' + ELEMENTS[selectedElement].name + ' ELEMENT', CENTER_X, 190);
 
     // Start prompt
     if (frameCount % 60 < 40) {
@@ -2068,6 +1917,12 @@ function drawMenu() {
         ctx.font = '8px monospace';
         ctx.fillText('PRESS SPACE TO START', CENTER_X, GAME_H - 25);
     }
+
+    // Tutorial prompt
+    ctx.fillStyle = '#aaa';
+    ctx.font = '6px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('T: TUTORIAL', CENTER_X, GAME_H - 14);
 
     // High score (reflex)
     if (highScore > 0) {
